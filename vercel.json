@@ -3,7 +3,7 @@
   "framework": "fastapi",
   "buildCommand": "cd frontend && pnpm install --frozen-lockfile --ignore-scripts && pnpm build",
   "functions": {
-    "main.py": { "maxDuration": 300, "includeFiles": "frontend/dist/**" }
+    "main.py": { "maxDuration": 60, "includeFiles": "frontend/dist/**" }
   },
   "crons": [
     { "path": "/api/maintenance/backup", "schedule": "0 3 * * *" }
