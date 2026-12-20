@@ -1,0 +1,31 @@
+services:
+  workbench:
+    build: .
+    restart: unless-stopped
+    environment:
+      WORKBENCH_PRODUCTION: '1'
+      WORKBENCH_PASSWORD: ${WORKBENCH_PASSWORD:?请设置访问密码}
+      WORKBENCH_DATA: /data
+      TRADE_SKILL_DIR: /data/skill
+    volumes:
+      - workbench_data:/data
+    expose:
+      - '8000'
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      WORKBENCH_DOMAIN: ${WORKBENCH_DOMAIN:?请设置自有域名}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - workbench
+volumes:
+  workbench_data:
+  caddy_data:
+  caddy_config:

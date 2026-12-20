@@ -1,0 +1,7 @@
+{$WORKBENCH_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 27MB
+    }
+    reverse_proxy workbench:8000
+}

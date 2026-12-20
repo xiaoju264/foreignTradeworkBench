@@ -1,0 +1,9 @@
+.venv
+.pnpm-store
+.git
+.env
+local-data
+frontend/node_modules
+frontend/dist
+__pycache__
+tests

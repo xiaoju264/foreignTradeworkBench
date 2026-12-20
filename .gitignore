@@ -1,0 +1,12 @@
+.venv/
+.deps/
+.pnpm-store/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+local-data/
+.env
+.test-output/
+*.log
