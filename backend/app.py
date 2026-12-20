@@ -19,7 +19,7 @@ from PIL import Image
 
 from .accounts import Accounts
 from .audit import audit_case
-from .domain import FIELDS, ITEM_FIELDS, NUMERIC_ITEM_FIELDS, TOTAL_FIELDS, NUMBER_FIELDS, NUMBER_STYLES, document_number, empty_case
+from .domain import CONTRACT_FIELDS, FIELDS, ITEM_FIELDS, NUMERIC_ITEM_FIELDS, TOTAL_FIELDS, NUMBER_FIELDS, NUMBER_STYLES, document_number, empty_case
 from .intake import extract_file, import_excel_template, ocr_image, pdf_page_image
 from .storage import Conflict, Store
 from .templates import builtin_templates, render_sheet
@@ -119,7 +119,7 @@ def create_app(data_dir=None, password=None, production=None):
             stop_backup.set()
             executor.shutdown(wait=False)
 
-    app=FastAPI(title="外贸单证工作台 V1.2",docs_url=None if production else "/api/docs",redoc_url=None,openapi_url=None if production else "/api/openapi.json",lifespan=lifespan)
+    app=FastAPI(title="外贸单证工作台 V1.2.1",docs_url=None if production else "/api/docs",redoc_url=None,openapi_url=None if production else "/api/openapi.json",lifespan=lifespan)
 
     @app.exception_handler(ValueError)
     async def value_error(request,error):
@@ -182,7 +182,7 @@ def create_app(data_dir=None, password=None, production=None):
 
     @app.get("/api/health")
     def health():
-        return {"status":"ok","version":"1.2"}
+        return {"status":"ok","version":"1.2.1"}
     @app.get("/api/auth/status")
     def auth_status(request:Request):
         return {"authenticated":bool(user(request)),"required":request.state.required,"can_setup":not production and not request.state.required,"user":user(request),"production":production,"auto_backup":auto_backup}
@@ -263,7 +263,7 @@ def create_app(data_dir=None, password=None, production=None):
     def save_preference(request:Request,name:str,body:dict):
         if not re.fullmatch(r"contract-(?:en|zh|es|fr|ru|ar)",name): raise ValueError("无效设置")
         value=body.get("value")
-        if not isinstance(value,dict) or set(value)-{"payment_terms","delivery_terms","inspection_terms","contract_terms"} or any(not isinstance(v,str) or len(v)>20000 for v in value.values()): raise ValueError("常用条款格式无效")
+        if not isinstance(value,dict) or set(value)-CONTRACT_FIELDS or any(not isinstance(v,str) or len(v)>20000 for v in value.values()): raise ValueError("常用条款格式无效")
         with store.connect() as conn:
             conn.execute("INSERT INTO preferences VALUES (?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET payload=excluded.payload",(owner(request),name,json.dumps(value,ensure_ascii=False)))
         return {"ok":True}

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -89,7 +90,7 @@ def _compare_items(case,other,doc_type,add):
             continue
         row,expected=candidates[0]
         matched.add(row)
-        for key in ("description","specification","hs_code","origin","unit","quantity","unit_price","packages","net_weight","gross_weight","cbm"):
+        for key in ("description","specification","hs_code","origin","unit","quantity","unit_price","packages","net_weight","gross_weight","cbm","carton_no","packing","qty_per_carton","carton_size"):
             a,b=expected.get(key),observed.get(key)
             if _missing(a) or _missing(b):
                 if key in ("hs_code","origin","unit","quantity") and _missing(a)!=_missing(b):
@@ -105,7 +106,7 @@ def _compare_items(case,other,doc_type,add):
                 equal=_normalized(a)==_normalized(b)
             if equal:
                 continue
-            severity="warning" if key in {"description","specification","packages","net_weight","gross_weight","cbm"} or (different_stage and key in NUMERIC_ITEM_FIELDS) else "critical"
+            severity="warning" if key in {"description","specification","packages","net_weight","gross_weight","cbm","carton_no","packing","qty_per_carton","carton_size"} or (different_stage and key in NUMERIC_ITEM_FIELDS) else "critical"
             add(severity,key,"商品明细与对照单证不同，核对原文及交易阶段",source,{"当前":a,"外部":b})
     if not different_stage and len(matched)<len(own):
         add("warning","items","当前资料存在未匹配到对照单证的商品，请核对是否遗漏",other.get("name","外部单证"))
@@ -129,12 +130,38 @@ def audit_case(case, doc_type, template=None, previous=None):
             add("critical",key,f"请填写{label}")
     if doc_type!="PL" and not currency:
         add("critical","currency","请填写结算币种")
-    if doc_type=="QT":
-        for key,label in (("validity","报价有效期"),("lead_time","交货周期")):
-            if _missing(fields.get(key)):
-                add("warning",key,f"请核对{label}")
-    if doc_type=="SC" and _missing(fields.get("contract_terms")) and not case.get("translations",{}).get("contract_terms"):
-        add("warning","contract_terms","请核对双方约定的合同条款")
+    def has_value(key):
+        return not _missing(fields.get(key)) or any(not _missing(value) for value in case.get("translations",{}).get(key,{}).values())
+
+    if doc_type in {"QT","PI"}:
+        if (not template or "validity" in bound) and not has_value("validity"):
+            add("warning","validity","请核对报价或形式发票的有效期")
+        if (not template or "lead_time" in bound) and not (has_value("lead_time") or fields.get("etd")):
+            add("warning","lead_time","请核对交货周期或预计出运日期")
+    if doc_type=="PI" and any(not _missing(fields.get(k)) for k in BANK_FIELDS):
+        absent=[label for key,label in (("beneficiary_name","收款人"),("bank_name","收款银行"),("bank_account","账号"),("swift_code","SWIFT/BIC")) if _missing(fields.get(key))]
+        if absent:
+            add("warning","bank_account","已填写部分收款信息，请确认实际付款所需的 "+ "、".join(absent))
+    if doc_type=="SC":
+        structured=[("quality_terms","质量要求"),("packing_terms","包装条款"),("delivery_terms","交货条件"),("payment_terms","付款条件"),
+                    ("inspection_terms","检验索赔"),("breach_terms","违约责任"),("force_majeure_terms","不可抗力"),("dispute_terms","争议解决")]
+        missing=[label for key,label in structured if key in bound and not has_value(key)]
+        if missing:
+            add("warning","contract_terms","请确认双方约定是否覆盖这些条款："+ "、".join(missing))
+        elif not has_value("contract_terms") and not any(has_value(key) for key,_ in structured):
+            add("warning","contract_terms","请核对双方约定的合同条款")
+    for key,label in (("seller_address","出口商地址"),("buyer_address","买方地址"),("consignee_address","收货人地址")):
+        if key in bound and _missing(fields.get(key)) and (key!="consignee_address" or fields.get("consignee")):
+            add("warning",key,f"请核对{label}")
+    if "incoterm_version" in bound and fields.get("incoterm") and _missing(fields.get("incoterm_version")):
+        add("warning","incoterm_version","请确认贸易术语所采用的版本")
+    if doc_type=="PL" and "ci_no" in bound and not document_number(case,"CI"):
+        add("warning","ci_no","请核对该装箱单对应的商业发票号")
+    if doc_type=="PL" and "consignee" in bound and _missing(fields.get("consignee")):
+        add("warning","consignee","请确认实际收货人资料")
+    if doc_type=="PL" and "shipping_marks" in bound and _missing(fields.get("shipping_marks")):
+        add("warning","shipping_marks","请核对货物唛头，无唛头时按实际情况注明")
+    carton_ranges=[]
     if fields.get("incoterm") and not fields.get("incoterm_place"):
         add("warning","incoterm_place","贸易术语缺少指定地点")
     if not case.get("items"):
@@ -169,7 +196,22 @@ def audit_case(case, doc_type, template=None, previous=None):
         for key in logistics:
             if doc_type=="PL" and (not template or f"item.{key}" in bound or f"total.total_{key}" in bound) and _missing(item.get(key)):
                 add("critical" if key!="cbm" else "warning",key,"装箱单缺少此项包装重量或体积数据",source)
+        if doc_type=="PL":
+            for key,label in (("carton_no","箱号"),("packing","包装形式"),("qty_per_carton","每箱数量"),("carton_size","外箱尺寸")):
+                if f"item.{key}" in bound and _missing(item.get(key)) and not (key=="packing" and fields.get("package_type")):
+                    add("warning",key,f"请核对{label}",source)
+            carton=_normalized(item.get("carton_no"))
+            if carton:
+                match=re.fullmatch(r"(\d+)\s*(?:[-–—]\s*(\d+))?",carton)
+                interval=(int(match.group(1)),int(match.group(2) or match.group(1))) if match else None
+                for previous_carton,previous_interval,previous_row in carton_ranges:
+                    if carton==previous_carton or interval and previous_interval and max(interval[0],previous_interval[0])<=min(interval[1],previous_interval[1]):
+                        add("warning","carton_no",f"与商品第 {previous_row} 行箱号重复或重叠，请核对混装及件数、重量是否重复统计",source)
+                        break
+                carton_ranges.append((carton,interval,i))
         if doc_type=="CI":
+            if "item.net_weight" in bound and _missing(item.get("net_weight")):
+                add("warning","net_weight","请核对清关所需的商品净重",source)
             for key in ("hs_code","origin"):
                 if (not template or f"item.{key}" in bound) and _missing(item.get(key)):
                     add("warning",key,"商业发票显示此字段，请核对是否需要填写",source)

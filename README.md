@@ -1,6 +1,8 @@
-# 外贸单证工作台 V1.2
+# 外贸单证工作台 V1.2.1
 
 React + FastAPI 单证工作台，支持报价单（QT）、形式发票（PI）、销售合同（SC）、商业发票（CI）、装箱单（PL）和自定义单证。OCR 在服务端通过 RapidOCR 和 ONNX 模型运行。
+
+V1.2.1 新增 10 套按单证用途独立设计的内置模板，完整调研依据和字段设计见 [外贸单证内置模板调研](docs/trade-document-layout-guidance.md)。
 
 ## 本机使用
 

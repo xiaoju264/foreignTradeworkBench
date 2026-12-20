@@ -39,6 +39,14 @@ FIELDS = [
     ("beneficiary_name","收款人名称","Beneficiary"), ("bank_name","收款银行","Beneficiary Bank"),
     ("bank_account","银行账号","Account No."), ("swift_code","SWIFT 编码","SWIFT/BIC"),
     ("bank_address","银行地址","Bank Address"),
+    ("seller_tax_id","出口商税号","Seller Tax ID"), ("buyer_tax_id","买方税号","Buyer Tax ID"),
+    ("consignee_tax_id","收货方税号","Consignee Tax ID"), ("importer_name","进口申报人","Importer of Record"),
+    ("importer_address","进口申报人地址","Importer Address"), ("importer_tax_id","进口申报人税号","Importer Tax ID"),
+    ("shipment_date","实际出运日期","Shipment Date"), ("incoterm_version","贸易术语版本","Incoterms Version"),
+    ("quality_terms","质量及规格要求","Quality Requirements"), ("packing_terms","包装条款","Packing Terms"),
+    ("documents_terms","应提供单据","Documents Required"), ("breach_terms","违约责任及补救","Breach / Remedies"),
+    ("force_majeure_terms","不可抗力","Force Majeure"), ("governing_law","适用法律","Governing Law"),
+    ("dispute_terms","争议解决","Dispute Resolution"), ("declaration_text","声明内容","Declaration"),
 ]
 ITEM_FIELDS = [
     ("sku", "货号", "Item No."), ("description", "商品描述", "Description of Goods"),
@@ -55,6 +63,9 @@ NUMERIC_ITEM_FIELDS = {"quantity", "unit_price", "packages", "net_weight", "gros
 TOTAL_FIELDS = {"total_quantity", "total_packages", "total_net_weight", "total_gross_weight", "total_cbm", "subtotal", "total_amount", "unit"}
 NUMBER_FIELDS = {"QT":"quote_no","PI":"pi_no","SC":"contract_no","CI":"ci_no","PL":"packing_list_no","CUSTOM":"invoice_no"}
 NUMBER_STYLES = {"auto","dot","comma"}
+CONTRACT_FIELDS = {"payment_terms","delivery_terms","inspection_terms","contract_terms","quality_terms","packing_terms",
+                   "documents_terms","breach_terms","force_majeure_terms","governing_law","dispute_terms"}
+LOCALIZED_FIELDS = CONTRACT_FIELDS | {"notes","validity","lead_time","declaration_text"}
 BANK_FIELDS = {"beneficiary_name","bank_name","bank_account","swift_code","bank_address"}
 
 

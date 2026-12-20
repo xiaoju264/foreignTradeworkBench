@@ -2,7 +2,7 @@ from copy import deepcopy
 from decimal import Decimal
 import math
 
-from .domain import NUMERIC_ITEM_FIELDS, NUMBER_FIELDS, currency_precision, decimal_value, document_date, document_number, line_amount, quantity_groups, totals
+from .domain import CONTRACT_FIELDS, LOCALIZED_FIELDS, NUMERIC_ITEM_FIELDS, NUMBER_FIELDS, currency_precision, decimal_value, document_date, document_number, line_amount, quantity_groups, totals
 from .languages import DOC_TYPES, LANGUAGES, localized_value, translate
 
 BASE = {"font": "Arial", "size": 10, "color": "203746", "align": "left", "valign": "center", "wrap": True}
@@ -29,49 +29,8 @@ def pair(label, key, col=0, width=4):
 
 
 def builtin_templates():
-    result = []
-    for doc_type, name, title in [("QT", "标准报价单", "QUOTATION"), ("PI", "标准形式发票", "PROFORMA INVOICE"), ("SC", "标准销售合同", "SALES CONTRACT"), ("CI", "标准商业发票", "COMMERCIAL INVOICE"), ("PL", "标准装箱单", "PACKING LIST")]:
-        packing = doc_type == "PL"
-        hdr = (["Item No.", "Description of Goods", "Qty", "Unit", "Packages", "N.W. (kg)", "G.W. (kg)", "CBM"] if packing else ["Item No.", "Description of Goods", "HS Code", "Qty", "Unit", "Unit Price", "Amount", "Origin"])
-        keys = (["sku", "description", "quantity", "unit", "packages", "net_weight", "gross_weight", "cbm"] if packing else ["sku", "description", "hs_code", "quantity", "unit", "unit_price", "amount", "origin"])
-        number_label, number_field = {"QT": ("Quotation No.", "quote_no"), "SC": ("Contract No.", "contract_no"), "PL": ("Packing List No.", "packing_list_no"),"PI":("Invoice No.","pi_no"),"CI":("Invoice No.","ci_no")}.get(doc_type, ("Invoice No.", "invoice_no"))
-        if doc_type == "QT":
-            hdr = ["Item No.", "Description of Goods", "MOQ", "Qty", "Unit", "Unit Price", "Amount", "Price Tiers"]
-            keys = ["sku", "description", "moq", "quantity", "unit", "unit_price", "amount", "price_tiers"]
-        rows = [
-            row([cell(0, field="seller_name", span=8, style={"size": 15, "bold": True, "align": "center"})], 30),
-            row([cell(0, field="seller_address", span=8, style={"size": 9, "align": "center"})], 26),
-            row([cell(0, title, span=8, style=TITLE)], 42),
-            row(pair(number_label, number_field) + pair("Date", "date", 4), 28),
-            row(pair("P.O. No.", "po_no") + pair("Currency", "currency", 4)),
-            row(pair("Buyer", "buyer_name", width=8), 25),
-            row(pair("Address", "buyer_address", width=8), 32),
-            row(pair("Consignee", "consignee", width=8), 25),
-            row(pair("Incoterm", "incoterm") + pair("Named Place", "incoterm_place", 4)),
-            row(pair("Payment", "payment_terms") + pair("Transport", "transport", 4)),
-            row(pair("From", "port_of_loading") + pair("To", "port_of_discharge", 4)),
-            row(pair("Shipping Marks", "shipping_marks", width=8), 29),
-            row([cell(i, h, style=HEADER) for i, h in enumerate(hdr)], 38),
-            row([cell(i, field=f"item.{key}", style={**BORDER, "align": "left" if i < 2 else "center"}, number_format="0.00" if key == "amount" else "0.00##########" if key == "unit_price" else None) for i, key in enumerate(keys)], 34, True),
-        ]
-        if doc_type == "QT":
-            rows.insert(11, row(pair("Validity", "validity") + pair("Lead Time", "lead_time", 4), 32))
-        if doc_type == "SC":
-            rows.insert(11, row(pair("Delivery", "delivery_terms", width=8), 36))
-        if packing:
-            rows.append(row([cell(0, "TOTAL", span=2, style=HEADER)] + [cell(i, field=f"total.{key}", style=HEADER) for i, key in [(2, "total_quantity"), (4, "total_packages"), (5, "total_net_weight"), (6, "total_gross_weight"), (7, "total_cbm")]], 36))
-        else:
-            rows.extend([row([cell(0, label, span=5), cell(5, field=key, span=3, style={**BORDER, "align": "right"}, number_format="0.00")], 24) for label, key in [("Freight", "freight"), ("Insurance", "insurance"), ("Discount", "discount")]])
-            rows.append(row([cell(0, "TOTAL", span=3, style=HEADER), cell(3, field="total.total_quantity", span=2, style=HEADER), cell(5, field="total.total_amount", span=3, style={**HEADER, "align": "right"}, number_format="0.00")], 37))
-        rows.append(row(pair("Remarks", "notes", width=8), 34))
-        if doc_type == "SC":
-            rows.extend([row(pair("Packing", "package_type", width=8), 32), row(pair("Inspection / Claims", "inspection_terms", width=8), 52),
-                         row(pair("Contract Terms", "contract_terms", width=8), 100),
-                         row([cell(0, "Seller Signature", span=4, style={"align": "center"}), cell(4, "Buyer Signature", span=4, style={"align": "center"})], 65)])
-        else:
-            rows.append(row([cell(5, "Authorized Signature", span=3, style={"align": "center"})], 65))
-        result.append({"id": f"builtin-{doc_type.lower()}", "name": name, "type": doc_type, "columns": [108, 182, 84, 73, 82, 90, 106, 86], "rows": rows, "page": {"paper": "A4", "orientation": "portrait", "margin": 0.35}, "images": [], "builtin": True})
-    return result
+    from .builtin_layouts import build_builtin_templates
+    return build_builtin_templates()
 
 
 def validate_template(template):
@@ -134,16 +93,46 @@ def _value(field, case, item, calculated, language, doc_type):
         return calculated.get(field[6:], case.get("fields", {}).get(field, ""))
     if field=="date":
         return document_date(case,doc_type)
-    if field==NUMBER_FIELDS.get(doc_type) or field=="invoice_no":
+    if field=="invoice_no":
         return document_number(case,doc_type)
+    for kind,key in NUMBER_FIELDS.items():
+        if field==key:
+            return document_number(case,kind)
     raw = case.get("fields", {}).get(field, "")
-    if field in {"notes", "payment_terms", "delivery_terms", "inspection_terms", "contract_terms", "validity", "lead_time"}:
+    if field in LOCALIZED_FIELDS:
         raw = localized_value({**case.get("fields", {}), "translations": case.get("translations", {})}, field, language)
     if field == "seller_display_name" and not raw:
         raw = case.get("fields", {}).get("seller_name", "")
     if field in {"freight", "insurance", "discount"} and raw not in (None, ""):
         return decimal_value(raw,style)
     return raw
+
+
+def _clause_chunks(value, width, font_size):
+    """Preserve long agreed wording in multiple Excel-sized rows."""
+    chars=max(3,int(width/(font_size*.8)))
+    max_lines=max(1,int(460/(font_size*1.45)))
+    start=0
+    columns=0
+    lines=1
+    chunks=[]
+    for i,character in enumerate(value):
+        size=2 if ord(character)>0x2e80 else 1
+        if character=="\n":
+            columns=0
+            lines+=1
+        elif columns+size>chars:
+            columns=size
+            lines+=1
+        else:
+            columns+=size
+        if lines>max_lines:
+            chunks.append(value[start:i])
+            start=i
+            lines=1
+            columns=0 if character=="\n" else size
+    chunks.append(value[start:])
+    return chunks
 
 
 def render_sheet(template, case, language=None, include_photos=None, draft=False):
@@ -158,9 +147,12 @@ def render_sheet(template, case, language=None, include_photos=None, draft=False
     if include_photos and any(item.get("photos") for item in case.get("items", [])):
         detail = next((r for r in template["rows"] if r.get("repeat") and any(c.get("field") == "item.description" for c in r["cells"])), None)
         if detail and not any(c.get("field") == "item.photo" for c in detail["cells"]) and len(template["columns"]) < 40:
-            column = next(c["col"] for c in detail["cells"] if c.get("field") == "item.description")
+            description=next(c for c in detail["cells"] if c.get("field")=="item.description")
+            column=description["col"]
+            detail_style={**description.get("style",BORDER),"align":"center"}
             template["columns"].insert(column, 90)
             detail_index = template["rows"].index(detail)
+            header_style=next((c.get("style",HEADER) for c in template["rows"][detail_index-1]["cells"] if c["col"]==column),HEADER) if detail_index else HEADER
             for ri, r in enumerate(template["rows"]):
                 for c in r["cells"]:
                     if c["col"] == column and not r.get("repeat") and ri != detail_index-1:
@@ -170,9 +162,9 @@ def render_sheet(template, case, language=None, include_photos=None, draft=False
                     elif c["col"] + c.get("span", 1) > column:
                         c["span"] += 1
                 if ri == detail_index:
-                    r["cells"].append(cell(column, field="item.photo", style={**BORDER, "align": "center"}))
+                    r["cells"].append(cell(column, field="item.photo", style=detail_style))
                 elif ri == detail_index - 1:
-                    r["cells"].append(cell(column, "Photo", style=HEADER))
+                    r["cells"].append(cell(column, "Photo", style={**header_style,"align":"center"}))
             for asset in template.get("images", []):
                 if asset.get("col", 0) >= column:
                     asset["col"] += 1
@@ -185,8 +177,17 @@ def render_sheet(template, case, language=None, include_photos=None, draft=False
     rows = []
     row_map = {}
     product_images = []
+    fixed_rows={asset.get("row") for asset in template.get("images",[])}
+    for index,source in enumerate(template["rows"]):
+        for c in source["cells"]:
+            if c.get("row_span",1)>1:
+                fixed_rows.update(range(index,index+c["row_span"]))
     for index, source in enumerate(template["rows"]):
         row_map[index] = len(rows)
+        if source.get("hide_if_empty") and not source.get("repeat") and index not in fixed_rows:
+            values=[_value(c["field"],case,{},calculated,language,template["type"]) for c in source["cells"] if c.get("field")]
+            if values and all(value is None or isinstance(value,str) and not value.strip() for value in values):
+                continue
         repeated = items + [{}] * max(0, int(source.get("min_repeat", 0)) - len(items)) if source.get("repeat") else [{}]
         for item_index, item in enumerate(repeated):
             cells = []
@@ -252,6 +253,23 @@ def render_sheet(template, case, language=None, include_photos=None, draft=False
                     output["value_type"] = "number" if isinstance(value, (float, int)) and not isinstance(value, bool) else "text"
                     output["display"] = str(output["value"])
                 cells.append(output)
+            clause=next((c for c in cells if c.get("field") in CONTRACT_FIELDS and isinstance(c.get("value"),str)),None)
+            if template["type"]=="SC" and clause and height>=460 and not source.get("repeat") and sum(bool(c.get("field")) for c in cells)==1:
+                width=sum(template["columns"][clause["col"]:clause["col"]+clause.get("span",1)])
+                font_size=float(clause.get("style",{}).get("size",10))
+                chunks=_clause_chunks(clause["value"],width,font_size)
+                if len(chunks)>1:
+                    for continuation_index,chunk in enumerate(chunks):
+                        continuation=deepcopy(cells)
+                        for c in continuation:
+                            if c.get("field")==clause["field"]:
+                                c["value"]=c["display"]=chunk
+                            elif continuation_index:
+                                c["value"]=c["display"]=""
+                        chars=max(3,int(width/(font_size*.8)))
+                        lines=sum(max(1,math.ceil(sum(2 if ord(ch)>0x2e80 else 1 for ch in text)/chars)) for text in chunk.split("\n"))
+                        rows.append({"height":max(source["height"],min(500,(lines+.2)*font_size*1.45+5)),"cells":continuation,"repeat":False})
+                    continue
             rows.append({"height": height, "cells": cells, "repeat": source.get("repeat", False)})
     images = deepcopy(template.get("images", []))
     for image in images:

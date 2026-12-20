@@ -23,3 +23,15 @@
 .settings-message{color:#02775f}
 .recovery-codes{display:flex;flex-wrap:wrap;gap:12px;background:#edf7f3;padding:10px;border-radius:8px}
 .recovery-codes strong{width:100%}.version-comparison{display:grid;gap:8px}.version-comparison>div{display:grid;grid-template-columns:100px 1fr 1fr;gap:8px;border-bottom:1px solid #e1e8ef;padding:8px;overflow-wrap:anywhere}.version-comparison>div span:nth-child(2){color:#9b4840}.version-comparison>div span:nth-child(3){color:#087b64}
+
+/* Template cards render the same row and column geometry used for the Excel layout. */
+.card-preview{height:238px;padding:10px;background:#e7edef}
+.template-thumbnail{position:relative;flex-shrink:0;overflow:hidden;box-shadow:0 4px 14px #203c502e;background:white}
+.template-thumbnail-paper{position:absolute;top:0;left:0;transform-origin:top left;background:white;padding:25px 24px;overflow:hidden;box-sizing:border-box}
+.template-thumbnail-grid{display:grid;margin:0 auto;position:relative}
+.template-thumbnail-cell{display:flex;align-items:center;white-space:pre-wrap;overflow:hidden;overflow-wrap:anywhere;padding:3px 5px;min-width:0;line-height:1.15}
+.template-thumbnail-cell[style*="text-align: right"]{justify-content:flex-end}
+.template-thumbnail-cell[style*="text-align: center"]{justify-content:center}
+.template-thumbnail-asset{position:absolute;object-fit:contain;pointer-events:none}
+
+.packing-field-help{font-size:12px;color:#607785;line-height:1.55;padding:9px 0 2px}

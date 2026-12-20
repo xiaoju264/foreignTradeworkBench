@@ -114,14 +114,55 @@ class WorkbenchTest(unittest.TestCase):
         self.assertNotEqual(sheet._images[0].anchor._from.col+1, value.column)
         self.assertFalse(sheet.protection.sheet)
 
-    def test_party_fields_have_compact_consistent_label_width(self):
+    def test_party_fields_have_readable_bound_areas(self):
+        from backend.templates import validate_template
         for template in builtin_templates():
-            for field in ("buyer_name", "buyer_address", "consignee", "shipping_marks", "notes"):
-                source = next(row for row in template["rows"] if any(c.get("field") == field for c in row["cells"]))
-                binding = next(c for c in source["cells"] if c.get("field") == field)
-                self.assertEqual(binding["col"], 1, (template["type"], field))
-                self.assertLessEqual(template["columns"][0], 115)
-                self.assertEqual(binding["span"], 7)
+            validate_template(template)
+            for field in ("buyer_name", "buyer_address", "seller_name", "seller_address", "notes"):
+                binding = next(c for r in template["rows"] for c in r["cells"] if c.get("field")==field)
+                width=sum(template["columns"][binding["col"]:binding["col"]+binding["span"]])
+                self.assertGreaterEqual(width, 140, (template["id"],field))
+
+    def test_builtin_document_forms_and_print_variants(self):
+        templates=builtin_templates()
+        self.assertEqual(len(templates),10)
+        self.assertEqual(len({t["id"] for t in templates}),10)
+        essential={
+            "QT":{"validity","lead_time","item.moq","item.price_tiers","item.specification"},
+            "PI":{"beneficiary_name","bank_name","bank_account","swift_code","pi_no","validity"},
+            "SC":{"contract_no","quality_terms","packing_terms","delivery_terms","inspection_terms","documents_terms",
+                  "breach_terms","force_majeure_terms","governing_law","dispute_terms","contract_terms"},
+            "CI":{"ci_no","consignee_address","seller_tax_id","importer_tax_id","item.hs_code","item.origin","item.net_weight","total.total_amount"},
+            "PL":{"ci_no","packing_list_no","item.carton_no","item.packing","item.qty_per_carton","item.carton_size",
+                  "item.packages","item.net_weight","item.gross_weight","item.cbm","total.total_packages"},
+        }
+        for template in templates:
+            fields={c.get("field") for r in template["rows"] for c in r["cells"]}
+            self.assertTrue(essential[template["type"]].issubset(fields),template["id"])
+            self.assertEqual(template["page"]["orientation"],"landscape" if template["type"]=="PL" else "portrait")
+            if template["type"]=="PL":
+                self.assertNotIn("item.unit_price",fields)
+                self.assertNotIn("item.amount",fields)
+            book=load_workbook(io.BytesIO(workbook_bytes(render_sheet(template,self.case))))
+            if template["type"]!="SC":
+                self.assertIsNotNone(book.active.print_title_rows)
+
+    def test_long_contract_terms_and_invoice_reference_survive_export(self):
+        case={**self.case,"fields":{**self.case["fields"],"ci_no":"CI-007","packing_list_no":"PL-009",
+                                    "bank_account":"000123","contract_terms":("A long agreed condition regarding the goods. "*150)}}
+        templates={t["type"]:t for t in builtin_templates()}
+        contract=render_sheet(templates["SC"],case)
+        chunks=[c["value"] for r in contract["rows"] for c in r["cells"] if c.get("field")=="contract_terms"]
+        self.assertGreater(len(chunks),1)
+        self.assertEqual("".join(chunks),case["fields"]["contract_terms"])
+        packing=render_sheet(templates["PL"],case)
+        values=[c.value for r in load_workbook(io.BytesIO(workbook_bytes(packing)),data_only=True).active for c in r]
+        self.assertIn("CI-007",values)
+        self.assertIn("PL-009",values)
+        invoice=render_sheet(templates["PI"],case)
+        values=[c.value for r in load_workbook(io.BytesIO(workbook_bytes(invoice)),data_only=True).active for c in r]
+        self.assertIn("000123",values)
+
 
 
 if __name__ == "__main__":

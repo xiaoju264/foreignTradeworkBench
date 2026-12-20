@@ -161,6 +161,14 @@ def workbook_bytes(sheet):
         ws.set_margins(margin, margin, margin, margin)
         ws.center_horizontally()
         ws.print_area(0, 0, len(sheet["rows"])-1, len(sheet["columns"])-1)
+        if page.get("repeat_detail_header"):
+            first_detail=next((i for i,r in enumerate(sheet["rows"]) if r.get("repeat")),None)
+            if first_detail is not None and first_detail>0:
+                ws.repeat_rows(first_detail-1)
+        if sheet.get("draft"):
+            ws.set_footer("&LDRAFT / 草稿&R&P / &N")
+        elif page.get("number_pages"):
+            ws.set_footer("&R&P / &N")
         # Header artwork participates in printing but never covers editable cells in normal view.
         if watermarks:
             page_inches = (16.54 if page.get("paper") == "A3" else 11.69) if page.get("orientation") == "landscape" else (11.69 if page.get("paper") == "A3" else 8.27)

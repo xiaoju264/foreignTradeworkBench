@@ -54,6 +54,25 @@ ALIASES = {
     "container_no": ["container no", "container number", "集装箱号"], "seal_no": ["seal no", "封条号"],
     "etd": ["etd", "预计开船日期", "预计离港日期"], "eta": ["eta", "预计到港日期"],
     "destination": ["final destination", "最终目的地"],
+    "pi_no": ["proforma invoice no", "pro forma invoice no", "形式发票号"],
+    "ci_no": ["commercial invoice no", "商业发票号"],
+    "incoterm_version": ["incoterms version", "贸易术语版本"],
+    "shipment_date": ["shipment date", "actual shipment date", "实际出运日期", "出运日期"],
+    "seller_tax_id": ["seller tax id", "出口商税号"],
+    "buyer_tax_id": ["buyer tax id", "买方税号"],
+    "consignee_tax_id": ["consignee tax id", "收货方税号"],
+    "importer_name": ["importer of record", "进口申报人"],
+    "importer_address": ["importer address", "进口申报人地址"],
+    "importer_tax_id": ["importer tax id", "进口申报人税号"],
+    "beneficiary_name": ["beneficiary", "收款人名称", "收款人"],
+    "bank_name": ["beneficiary bank", "收款银行"],
+    "bank_account": ["account no", "bank account", "银行账号"],
+    "swift_code": ["swift/bic", "swift code", "SWIFT 编码"],
+    "bank_address": ["bank address", "银行地址"],
+    "quality_terms": ["quality requirements", "质量要求"], "packing_terms": ["packing terms", "包装条款"],
+    "documents_terms": ["documents required", "应提供单据"], "breach_terms": ["breach / remedies", "违约及补救"],
+    "force_majeure_terms": ["force majeure", "不可抗力"], "governing_law": ["governing law", "适用法律"],
+    "dispute_terms": ["dispute resolution", "争议解决"], "declaration_text": ["declaration", "声明内容"],
 }
 ITEM_ALIASES = {
     "sku": ["sku", "item no", "item number", "product code", "货号", "型号"],
@@ -68,7 +87,7 @@ ITEM_ALIASES = {
     "carton_no": ["carton no", "carton number", "箱号"],
     "packing": ["packing", "packaging", "包装方式"],
     "qty_per_carton": ["qty per carton", "quantity per carton", "每箱数量"],
-    "carton_size": ["carton size", "carton dimensions", "外箱尺寸"],
+    "carton_size": ["carton size", "carton size (cm)", "carton dimensions", "外箱尺寸"],
 }
 
 
