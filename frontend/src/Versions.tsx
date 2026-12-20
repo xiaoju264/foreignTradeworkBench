@@ -1,0 +1,13 @@
+import {api,json} from './api';
+import type {CaseRecord} from './types';
+import {useEffect,useState} from 'react';
+
+export function Versions({record,onClose,onRestored}:{record:CaseRecord;onClose:()=>void;onRestored:(r:CaseRecord)=>void}){
+  const [versions,setVersions]=useState<CaseRecord[]>([]),[selected,setSelected]=useState<CaseRecord>(),[error,setError]=useState('');
+  useEffect(()=>{api<CaseRecord[]>(`/cases/${record.id}/versions`).then(r=>{setVersions(r);setSelected(r[1]||r[0]);}).catch(e=>setError(e.message));},[record.id]);
+  const fields=[...new Set([...Object.keys(record.fields),...Object.keys(selected?.fields||{})])].filter(k=>String(record.fields[k]??'')!==String(selected?.fields[k]??''));
+  const currentItems=record.items,oldItems=selected?.items||[];
+  const itemChanges=Array.from({length:Math.max(currentItems.length,oldItems.length)},(_,i)=>i).filter(i=>JSON.stringify(currentItems[i])!==JSON.stringify(oldItems[i]));
+  function describe(item:CaseRecord['items'][number]|undefined){return item?Object.entries(item).filter(([k,v])=>!['photos','description_parts','translations'].includes(k)&&v!=null&&v!=='').map(([k,v])=>`${k}: ${v}`).join(' · '):'—';}
+  return <div className="overlay"><section className="audit-dialog versions-dialog"><header className="dialog-head"><h2>版本对比 · {record.name}</h2><button className="btn small" onClick={onClose}>关闭</button></header><div className="audit-body"><label>选择历史版本<select value={selected?.revision||''} onChange={e=>setSelected(versions.find(v=>v.revision===Number(e.target.value)))}>{versions.map(v=><option value={v.revision} key={v.revision}>V{v.revision} · {new Date(v.updated||'').toLocaleString('zh-CN')}</option>)}</select></label>{error&&<p className="error-text">{error}</p>}{selected&&<><p>当前 V{record.revision} · 对比 V{selected.revision} · {fields.length} 个字段差异</p><div className="version-comparison">{fields.map(k=><div key={k}><strong>{k}</strong><span>{String(selected.fields[k]??'—')}</span><span>{String(record.fields[k]??'—')}</span></div>)}{itemChanges.map(i=><div key={'item'+i}><strong>商品 {i+1}</strong><span>{describe(oldItems[i])}</span><span>{describe(currentItems[i])}</span></div>)}</div>{!fields.length&&!itemChanges.length&&<p>可见业务字段及商品明细一致。</p>}</>}</div><footer className="dialog-foot"><span>恢复将保存为新的版本。</span><button className="btn primary" disabled={!selected||selected.revision===record.revision} onClick={async()=>{if(!window.confirm('确认恢复所选版本？'))return;try{const restored=await api<CaseRecord>(`/cases/${record.id}/restore-version`,json('POST',{revision:record.revision,source_revision:selected!.revision}));onRestored(restored);}catch(e){setError((e as Error).message);}}}>恢复此版本</button></footer></section></div>;
+}

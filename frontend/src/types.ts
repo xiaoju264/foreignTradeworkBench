@@ -1,17 +1,20 @@
 export type FieldValue = string | number | null;
 export type RichPart = {text:string;bold?:boolean;italic?:boolean;color?:string;size?:number};
-export type Photo = {data:string;width:number;height:number};
+export type Photo = {data?:string;asset_id?:string;width:number;height:number};
 export type Translations = Record<string,Record<string,string>>;
 export type Item = Record<string, FieldValue|Photo[]|Translations|Record<string,RichPart[]>|undefined> & {photos?:Photo[];translations?:Translations;description_parts?:Record<string,RichPart[]>};
-export type CaseRecord = {id?:string;revision?:number;updated?:string;name:string;fields:Record<string,FieldValue>;items:Item[];custom_fields?:Record<string,string>;custom_item_fields?:Record<string,string>;language?:string;translations?:Translations;photo_options?:Record<string,boolean>;external_documents?:{name:string;type?:string;fields:Record<string,FieldValue>}[];attachments?:{id:string;name:string}[]};
+export type CaseRecord = {id?:string;revision?:number;updated?:string;name:string;fields:Record<string,FieldValue>;items:Item[];number_style?:'auto'|'dot'|'comma';document_settings?:Record<string,{language?:string;date?:string;template_id?:string}>;custom_fields?:Record<string,string>;custom_item_fields?:Record<string,string>;language?:string;translations?:Translations;photo_options?:Record<string,boolean>;external_documents?:{name:string;type?:string;fields:Record<string,FieldValue>;items?:Item[];file_id?:string;number_style?:string}[];attachments?:{id:string;name:string}[]};
 export type Style = {font?:string;size?:number;bold?:boolean;italic?:boolean;color?:string;fill?:string;align?:'left'|'center'|'right';valign?:'top'|'center'|'bottom';wrap?:boolean;border?:boolean;border_color?:string;border_top?:string;border_bottom?:string;border_left?:string;border_right?:string};
 export type Cell = {col:number;span:number;row_span?:number;text:string;field?:string;prefix?:string;style?:Style;number_format?:string;value?:FieldValue;display?:string;value_type?:string;artwork_field?:boolean;artwork_cover?:boolean;translations?:Record<string,string>;rich_text?:RichPart[]};
 export type Row = {height:number;repeat?:boolean;min_repeat?:number;cells:Cell[]};
-export type ImageAsset = {row:number;col:number;data:string;width:number;height:number;layer?:'background'|'foreground';opacity?:number;source_artwork?:boolean;x_offset?:number;y_offset?:number;product_photo?:boolean};
+export type ImageAsset = {row:number;col:number;data?:string;asset_id?:string;width:number;height:number;layer?:'background'|'foreground';opacity?:number;source_artwork?:boolean;x_offset?:number;y_offset?:number;product_photo?:boolean};
 export type Template = {id?:string;revision?:number;name:string;type:string;columns:number[];rows:Row[];page:{paper?:string;orientation?:string;margin?:number};images?:ImageAsset[];builtin?:boolean;warnings?:string[];visual_layout?:boolean;native_image_layout?:boolean;field_labels?:Record<string,string>;reference_images?:ImageAsset[];default_language?:string;style_import?:string;sample_case?:CaseRecord};
-export type Rendered = Pick<Template,'name'|'type'|'columns'|'rows'|'page'|'images'|'visual_layout'> & {language?:string;totals:Record<string,string>;item_amounts:string[]};
-export type Bootstrap = {templates:Template[];fields:[string,string,string][];item_fields:[string,string,string][];numeric_item_fields:string[];computed_fields:string[];empty_case:CaseRecord;languages:Record<string,string>};
+export type Rendered = Pick<Template,'name'|'type'|'columns'|'rows'|'page'|'images'|'visual_layout'> & {language?:string;totals:Record<string,string>;item_amounts:string[];quantity_groups?:Record<string,string>;draft?:boolean};
+export type Bootstrap = {templates:Template[];fields:[string,string,string][];item_fields:[string,string,string][];numeric_item_fields:string[];computed_fields:string[];empty_case:CaseRecord;languages:Record<string,string>;cloud?:boolean;number_fields?:Record<string,string>};
 export type Candidate = {field:string;value:FieldValue;source_text:string;location:string;score?:number|null;box?:number[]|null};
 export type Extraction = {candidates:Candidate[];items:Item[];blocks:{text:string;location:string;score?:number;box?:number[]}[];width?:number;height?:number};
 export type Audit = {status:string;critical:number;warning:number;skill_available:boolean;skill?:unknown;findings:{severity:string;field:string;message:string;source:string;observed?:unknown}[]};
-export type History = {cases:CaseRecord[];exports:{id:string;name:string;file_id:string;updated:string}[]};
+export type History = {cases:CaseRecord[];exports:{id:string;name:string;file_id:string;updated:string;status?:string;number?:string;operator?:string;type?:string}[]};
+
+export type User={id:string;username:string;display_name:string;role:string;active:boolean;mfa_enabled:boolean};
+export type AuthStatus={authenticated:boolean;required:boolean;can_setup?:boolean;production?:boolean;auto_backup?:boolean;user?:User};

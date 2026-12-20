@@ -1,3 +1,4 @@
+import {api,json,imageSrc} from './api';
 import {useEffect,useRef,useState} from 'react';
 import {Bold,Italic,List,ImagePlus,X} from 'lucide-react';
 import type {Item,Photo,RichPart} from './types';
@@ -55,7 +56,7 @@ export function ProductDescription({item,language,languages,onChange}:{item:Item
           const ratio=Math.min(1,800/Math.max(img.width,img.height));
           const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*ratio));canvas.height=Math.max(1,Math.round(img.height*ratio));
           canvas.getContext('2d')?.drawImage(img,0,0,canvas.width,canvas.height);
-          result.push({width:canvas.width,height:canvas.height,data:canvas.toDataURL('image/png').split(',')[1]});
+          result.push(await api<Photo>('/assets',json('POST',{width:canvas.width,height:canvas.height,data:canvas.toDataURL('image/png').split(',')[1]})));
         }finally{URL.revokeObjectURL(url);}
       }
       onChange({...item,photos:result});
@@ -65,7 +66,7 @@ export function ProductDescription({item,language,languages,onChange}:{item:Item
     <div className="description-heading"><strong>商品图文描述</strong><select aria-label="描述语言" value={editingLanguage} onChange={e=>setEditingLanguage(e.target.value)}>{Object.entries(languages).filter(([k])=>k!=='en-zh').map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
     <div className="rich-toolbar"><button type="button" className="icon-btn" title="加粗" onMouseDown={e=>e.preventDefault()} onClick={()=>format('bold')}><Bold size={15}/></button><button type="button" className="icon-btn" title="斜体" onMouseDown={e=>e.preventDefault()} onClick={()=>format('italic')}><Italic size={15}/></button><button type="button" className="icon-btn" title="项目列表" onMouseDown={e=>e.preventDefault()} onClick={()=>format('insertUnorderedList')}><List size={15}/></button></div>
     <div className="rich-content" ref={editor} dir={editingLanguage==='ar'?'rtl':'auto'} role="textbox" aria-label="商品描述" contentEditable suppressContentEditableWarning onInput={save} onDrop={e=>{const files=Array.from(e.dataTransfer.files);if(files.length){e.preventDefault();void photos(files);}}} onPaste={e=>{const files=Array.from(e.clipboardData.files);e.preventDefault();if(files.length)void photos(files);else{document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));save();}}}/>
-    <div className="photos-list">{item.photos?.map((p,i)=><div className="photo-thumb" key={i}><img src={'data:image/png;base64,'+p.data} alt={'商品图片 '+(i+1)}/><button type="button" className="icon-btn" title="删除图片" onClick={()=>onChange({...item,photos:item.photos?.filter((_,n)=>n!==i)})}><X size={13}/></button></div>)}{(item.photos?.length||0)<3&&<label className="btn small photo-upload"><ImagePlus size={16}/>添加图片<input type="file" multiple hidden accept="image/*" onChange={e=>{void photos(Array.from(e.target.files||[]));e.target.value='';}}/></label>}</div>
+    <div className="photos-list">{item.photos?.map((p,i)=><div className="photo-thumb" key={i}><img src={imageSrc(p)} alt={'商品图片 '+(i+1)}/><button type="button" className="icon-btn" title="删除图片" onClick={()=>onChange({...item,photos:item.photos?.filter((_,n)=>n!==i)})}><X size={13}/></button></div>)}{(item.photos?.length||0)<3&&<label className="btn small photo-upload"><ImagePlus size={16}/>添加图片<input type="file" multiple hidden accept="image/*" onChange={e=>{void photos(Array.from(e.target.files||[]));e.target.value='';}}/></label>}</div>
     <small className="muted">最多 3 张图片 · 支持粘贴、拖放</small>{error&&<p className="warning-text">{error}</p>}
   </div>;
 }

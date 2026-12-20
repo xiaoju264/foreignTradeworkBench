@@ -38,7 +38,7 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
                 saved = (await client.post("/api/cases", json=case)).json()
                 rendered = (await client.post("/api/render", json={"case": saved, "template": template})).json()
                 self.assertEqual(rendered["totals"]["total_amount"], "9.50")
-                download = await client.post("/api/exports", json={"case": saved, "templates": [template], "draft": False})
+                download = await client.post("/api/exports", json={"case": saved, "templates": [template], "draft": False, "confirmation":"已复核商品单位和报关字段"})
                 self.assertEqual(download.status_code, 200)
                 values = [c.value for r in load_workbook(io.BytesIO(download.content), data_only=True).active for c in r]
                 self.assertIn(9.5, values)

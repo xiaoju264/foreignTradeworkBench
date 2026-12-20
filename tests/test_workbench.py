@@ -14,7 +14,7 @@ from backend.languages import LANGUAGES
 
 class WorkbenchTest(unittest.TestCase):
     def setUp(self):
-        self.case = {"fields": {"invoice_no": "00017", "buyer_name": "ABC Trading", "currency": "USD", "seller_name": "Exporter"}, "items": [{"sku": "00001", "description": "Widget", "quantity": "3", "unit": "PCS", "unit_price": "2.35", "packages": "1", "net_weight": "1.2", "gross_weight": "1.4", "cbm": "0.2"}, {"sku": "00002", "description": "Adapter", "quantity": "2", "unit_price": "10.05", "packages": "2"}]}
+        self.case = {"fields": {"invoice_no": "00017", "buyer_name": "ABC Trading", "currency": "USD", "seller_name": "Exporter"}, "items": [{"sku": "00001", "description": "Widget", "quantity": "3", "unit": "PCS", "unit_price": "2.35", "packages": "1", "net_weight": "1.2", "gross_weight": "1.4", "cbm": "0.2"}, {"sku": "00002", "description": "Adapter", "quantity": "2", "unit": "PCS", "unit_price": "10.05", "packages": "2"}]}
 
     def test_decimal_total_uses_item_prices(self):
         result = totals(self.case)

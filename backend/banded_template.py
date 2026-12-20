@@ -62,8 +62,8 @@ def _color(pixels, rect, dark=False):
 
 
 def _number(text):
-    value = re.sub(r"[^\d.\-]", "", text)
-    return value if re.fullmatch(r"-?\d+(?:\.\d+)?", value) else ""
+    value = re.sub(r"[^\d.,\-]", "", text)
+    return value if re.fullmatch(r"-?\d+(?:[.,]\d+)*", value) else ""
 
 
 def _header_band(pixels, headers):
@@ -336,6 +336,19 @@ def banded_template(name, doc_type, image, blocks):
         sample_fields["incoterm"]=term.group(1).upper()
         sample_fields["incoterm_place"]=term.group(2).split(" USD")[0].strip(" -")
     sample_items=_sample_items(image,blocks,headers,starts,quantities,pitch)
+    # Preserve the original numeric spelling. Prices with clear decimal separators
+    # provide evidence of the source convention, including grouped quantities.
+    styles=set()
+    for item in sample_items:
+        for key in ("unit_price","amount"):
+            value=str(item.get(key,""))
+            if "." in value and "," in value:
+                styles.add("dot" if value.rfind(".")>value.rfind(",") else "comma")
+            elif re.search(r"\.\d{1,2}$",value):
+                styles.add("dot")
+            elif re.search(r",\d{1,2}$",value):
+                styles.add("comma")
+    number_style=next(iter(styles)) if len(styles)==1 else "auto"
     for item in sample_items:
         if re.search(r"\bPCS\b",footer_text,re.I):
             item.setdefault("unit","PCS")
@@ -346,7 +359,7 @@ def banded_template(name, doc_type, image, blocks):
         "rows":rows,"images":images,"page":{"paper":"A4","orientation":"landscape" if width>height else "portrait","margin":.28},
         "field_labels":field_labels,"native_image_layout":True,"style_import":"banded","watermark_revision":2,
         "default_language":"en","reference_images":[{"row":0,"col":0,"width":width,"height":height,"data":_png(image),"source_artwork":True}],
-        "sample_case":{"name":"原图识别样例","fields":sample_fields,"items":sample_items,"external_documents":[],"language":"en"},
+        "sample_case":{"name":"原图识别样例","fields":sample_fields,"items":sample_items,"external_documents":[],"language":"en","number_style":number_style},
         "warnings":["按原图色带、字体颜色、横向分隔线和表格列重建。Logo 与商品图独立；原图样例数据识别后请核对。"]})
 
 

@@ -2,7 +2,7 @@ from copy import deepcopy
 from decimal import Decimal
 import math
 
-from .domain import NUMERIC_ITEM_FIELDS, decimal_value, line_amount, totals
+from .domain import NUMERIC_ITEM_FIELDS, NUMBER_FIELDS, currency_precision, decimal_value, document_date, document_number, line_amount, quantity_groups, totals
 from .languages import DOC_TYPES, LANGUAGES, localized_value, translate
 
 BASE = {"font": "Arial", "size": 10, "color": "203746", "align": "left", "valign": "center", "wrap": True}
@@ -34,7 +34,7 @@ def builtin_templates():
         packing = doc_type == "PL"
         hdr = (["Item No.", "Description of Goods", "Qty", "Unit", "Packages", "N.W. (kg)", "G.W. (kg)", "CBM"] if packing else ["Item No.", "Description of Goods", "HS Code", "Qty", "Unit", "Unit Price", "Amount", "Origin"])
         keys = (["sku", "description", "quantity", "unit", "packages", "net_weight", "gross_weight", "cbm"] if packing else ["sku", "description", "hs_code", "quantity", "unit", "unit_price", "amount", "origin"])
-        number_label, number_field = {"QT": ("Quotation No.", "quote_no"), "SC": ("Contract No.", "contract_no"), "PL": ("Packing List No.", "packing_list_no")}.get(doc_type, ("Invoice No.", "invoice_no"))
+        number_label, number_field = {"QT": ("Quotation No.", "quote_no"), "SC": ("Contract No.", "contract_no"), "PL": ("Packing List No.", "packing_list_no"),"PI":("Invoice No.","pi_no"),"CI":("Invoice No.","ci_no")}.get(doc_type, ("Invoice No.", "invoice_no"))
         if doc_type == "QT":
             hdr = ["Item No.", "Description of Goods", "MOQ", "Qty", "Unit", "Unit Price", "Amount", "Price Tiers"]
             keys = ["sku", "description", "moq", "quantity", "unit", "unit_price", "amount", "price_tiers"]
@@ -86,6 +86,8 @@ def validate_template(template):
         raise ValueError("列宽超出有效范围")
     occupied = set()
     for idx, current in enumerate(rows):
+        if not 0 <= int(current.get("min_repeat",0)) <= 500:
+            raise ValueError("商品重复行数量超出限制")
         if not (1 if template.get("visual_layout") else 12) <= float(current.get("height", 25)) <= 500:
             raise ValueError("行高超出有效范围")
         for c in current.get("cells", []):
@@ -100,36 +102,53 @@ def validate_template(template):
                     if (r, k) in occupied:
                         raise ValueError("模板单元格存在重叠")
                     occupied.add((r, k))
+    for group in ("images","reference_images"):
+        assets=template.get(group,[])
+        if not isinstance(assets,list) or len(assets)>100:
+            raise ValueError("模板图片数量超出限制")
+        for asset in assets:
+            if not isinstance(asset,dict) or not all(isinstance(asset.get(k),(int,float)) and 0<asset[k]<=10000 for k in ("width","height")):
+                raise ValueError("模板图片尺寸无效")
+            if group=="images" and not (0<=int(asset.get("row",0))<len(rows) and 0<=int(asset.get("col",0))<len(cols)):
+                raise ValueError("模板图片位置无效")
     return template
 
 
-def _value(field, case, item, calculated, language):
+def _value(field, case, item, calculated, language, doc_type):
+    style=case.get("number_style","auto")
+    currency=case.get("fields",{}).get("currency")
     if field.startswith("item."):
         key = field[5:]
         if key == "amount":
-            return "" if item.get("quantity") in (None, "") or item.get("unit_price") in (None, "") else line_amount(item)
+            return "" if item.get("quantity") in (None, "") or item.get("unit_price") in (None, "") else line_amount(item,currency,style)
         raw = localized_value(item, key, language) if key not in NUMERIC_ITEM_FIELDS else item.get(key, "")
-        return decimal_value(raw) if key in NUMERIC_ITEM_FIELDS and raw not in (None, "") else raw
+        return decimal_value(raw,style) if key in NUMERIC_ITEM_FIELDS and raw not in (None, "") else raw
     if field.startswith("total."):
         if field == "total.unit":
             units={str(item.get("unit")) for item in case.get("items",[]) if item.get("unit")}
             return next(iter(units)) if len(units)==1 else ""
+        if field=="total.total_quantity" and calculated.get("total_quantity") is None:
+            groups=quantity_groups(case)
+            if len(groups)>1:
+                return "\n".join(f"{format(value,'f')} {unit}" for unit,value in groups.items())
         return calculated.get(field[6:], case.get("fields", {}).get(field, ""))
+    if field=="date":
+        return document_date(case,doc_type)
+    if field==NUMBER_FIELDS.get(doc_type) or field=="invoice_no":
+        return document_number(case,doc_type)
     raw = case.get("fields", {}).get(field, "")
     if field in {"notes", "payment_terms", "delivery_terms", "inspection_terms", "contract_terms", "validity", "lead_time"}:
         raw = localized_value({**case.get("fields", {}), "translations": case.get("translations", {})}, field, language)
-    if field == "packing_list_no" and not raw:
-        raw = case.get("fields", {}).get("invoice_no", "")
     if field == "seller_display_name" and not raw:
         raw = case.get("fields", {}).get("seller_name", "")
     if field in {"freight", "insurance", "discount"} and raw not in (None, ""):
-        return decimal_value(raw)
+        return decimal_value(raw,style)
     return raw
 
 
-def render_sheet(template, case, language=None, include_photos=None):
+def render_sheet(template, case, language=None, include_photos=None, draft=False):
     validate_template(template)
-    language = language or case.get("language") or template.get("default_language", "en")
+    language = language or case.get("document_settings",{}).get(template["type"],{}).get("language") or case.get("language") or template.get("default_language", "en")
     if language not in LANGUAGES:
         raise ValueError("单证语言无效")
     if include_photos is None:
@@ -158,6 +177,8 @@ def render_sheet(template, case, language=None, include_photos=None):
                 if asset.get("col", 0) >= column:
                     asset["col"] += 1
     calculated = totals(case)
+    precision=currency_precision(case.get("fields",{}).get("currency"))
+    money_format="0"+("."+"0"*precision if precision else "")
     items = case.get("items", []) or [{}]
     if len(items) > 500:
         raise ValueError("单份单证最多支持 500 条商品明细")
@@ -189,7 +210,7 @@ def render_sheet(template, case, language=None, include_photos=None):
                             product_images.append({"row":len(rows),"col":c["col"],"width":photo_width,"height":photo_height,
                                 "data":photo["data"],"x_offset":round((available-photo_width)/2),"y_offset":y_offset,"layer":"foreground","product_photo":True})
                 else:
-                    value = _value(c["field"], case, item, calculated, language) if c.get("field") else translate(c.get("text", ""), language, c.get("translations"))
+                    value = _value(c["field"], case, item, calculated, language,template["type"]) if c.get("field") else translate(c.get("text", ""), language, c.get("translations"))
                 if c.get("prefix") and c.get("field"):
                     value = f"{translate(c['prefix'], language, c.get('translations'))}{'' if value is None else value}"
                 if c.get("field") == "item.description" and item.get("description_parts"):
@@ -209,15 +230,21 @@ def render_sheet(template, case, language=None, include_photos=None):
                 if isinstance(value, Decimal):
                     output["value"] = float(value)
                     output["value_type"] = "number"
+                    monetary=c.get("field") in {"item.amount","freight","insurance","discount","total.subtotal","total.total_amount"}
                     if c.get("currency_format"):
+                        display_precision=max(precision,min(12,-value.as_tuple().exponent)) if c.get("field")=="item.unit_price" else precision
+                        display_format="0"+("."+"0"*display_precision if display_precision else "")
                         currency = str(case.get("fields", {}).get("currency") or "").upper()
                         symbol = {"USD":"$","EUR":"€","GBP":"£","CNY":"¥","JPY":"¥","CAD":"C$","AUD":"A$"}.get(currency,"")
-                        output["number_format"] = (f'"{symbol}"' if symbol else "")+"#,##0.00"
-                        output["display"] = f"{symbol}{value:,.2f}"
+                        output["number_format"] = (f'"{symbol}"' if symbol else "")+"#,##"+display_format
+                        output["display"] = f"{symbol}{value:,.{display_precision}f}"
                     elif c.get("grouped_quantity"):
                         prefix = c.get("quantity_prefix", "")
                         output["number_format"] = (f'"{prefix}"' if prefix else "") + "#,##0"
                         output["display"] = prefix + (f"{value:,f}".rstrip("0").rstrip(".") if value!=value.to_integral() else f"{value:,.0f}")
+                    elif monetary:
+                        output["number_format"]=money_format
+                        output["display"]=format(value,f".{precision}f")
                     else:
                         output["display"] = format(value, ".2f") if c.get("number_format") == "0.00" else format(value, "f")
                 else:
@@ -265,5 +292,12 @@ def render_sheet(template, case, language=None, include_photos=None):
             for c in rendered_row["cells"]:
                 if x1 < x_positions[c["col"]+c.get("span", 1)] and x2 > x_positions[c["col"]] and y1 < y_positions[ri+c.get("row_span", 1)] and y2 > y_positions[ri]:
                     c.get("style", {}).pop("fill", None)
-    item_amounts = [format(line_amount(item),".2f") if item.get("quantity") not in (None,"") and item.get("unit_price") not in (None,"") else "" for item in case.get("items",[])]
-    return {"name": template["name"], "type": template["type"], "columns": template["columns"], "rows": rows, "page": template.get("page", {}), "images": images + product_images, "visual_layout": template.get("visual_layout", False), "language": language, "totals": {k: format(v, "f") for k, v in calculated.items()}, "item_amounts": item_amounts}
+    if draft:
+        label="DRAFT / 草稿"
+        rows.insert(0,{"height":38,"cells":[{**cell(0,label,span=len(template["columns"]),style={"bold":True,"size":17,"color":"B42318","fill":"FFF1F0","align":"center"}),"value":label,"display":label,"value_type":"text"}]})
+        for asset in images+product_images:
+            asset["row"]+=1
+    currency=case.get("fields",{}).get("currency")
+    item_amounts = [format(line_amount(item,currency,case.get("number_style","auto")),f".{precision}f") if item.get("quantity") not in (None,"") and item.get("unit_price") not in (None,"") else "" for item in case.get("items",[])]
+    groups=quantity_groups(case)
+    return {"name": template["name"], "type": template["type"], "columns": template["columns"], "rows": rows, "page": template.get("page", {}), "images": images + product_images, "visual_layout": template.get("visual_layout", False), "language": language, "totals": {k: format(v, "f") if v is not None else "" for k, v in calculated.items()}, "quantity_groups":{k:format(v,"f") for k,v in groups.items()}, "item_amounts": item_amounts,"money_precision":precision,"draft":draft}

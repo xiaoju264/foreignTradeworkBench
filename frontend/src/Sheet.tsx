@@ -1,3 +1,4 @@
+import {imageSrc} from './api';
 import {useEffect,useRef,useState} from 'react';
 import type {Cell,Rendered,Template} from './types';
 
@@ -21,7 +22,7 @@ export function Sheet({sheet,zoom=1,editor=false,selected,onSelect}:Props){
       <div className="paper" style={{width:fullWidth,height:fullHeight,transform:`scale(${scale})`,padding:sheet.visual_layout?0:editor?12:28}}>
         <div className="sheet-grid" style={{width,height,direction:rtl?'rtl':'ltr',gridTemplateColumns:sheet.columns.map(x=>`${x}px`).join(' '),gridTemplateRows:displayRows.map(x=>`${x.row.height}px`).join(' ')}}>
           {displayRows.flatMap(({row:r,original,repeat},ri)=>r.cells.map((c,ci)=><div key={`${ri}-${ci}`} tabIndex={editor?0:undefined} role={editor?'button':undefined} onClick={()=>onSelect?.(original,ci)} onKeyDown={e=>{if(e.key==='Enter')onSelect?.(original,ci);}} className={`sheet-cell ${editor?'editable-cell':''} ${c.artwork_field?'artwork-field':''} ${r.repeat?'repeat-cell':''} ${selected?.[0]===original&&selected?.[1]===ci?'selected-cell':''}`} style={{gridColumn:`${c.col+1} / span ${c.span||1}`,gridRow:`${ri+1} / span ${c.row_span||1}`,...style(c,ri)}}><span>{editor&&c.field?(repeat?'':('field_labels' in sheet&&sheet.field_labels?.[c.field]||`${c.prefix||''}{${c.field}}`)):c.rich_text?c.rich_text.map((part,i)=><span key={i} style={{fontWeight:part.bold?700:400,fontStyle:part.italic?'italic':'normal',color:part.color?`#${part.color}`:undefined,fontSize:part.size?part.size*1.22:undefined}}>{part.text}</span>):c.display??c.text}</span></div>))}
-          {images?.map((image,index)=><img key={index} alt="模板图片" className="sheet-image" src={`data:image/png;base64,${image.data}`} style={{left:rtl?width-xAt(image.col)-image.width-(image.x_offset||0):xAt(image.col)+(image.x_offset||0),top:yAt(image.row)+(image.y_offset||0),width:image.width,height:image.height,zIndex:image.source_artwork?0:image.layer==='background'?1:3,opacity:image.opacity??1}}/>)}
+          {images?.map((image,index)=><img key={index} alt="模板图片" className="sheet-image" src={imageSrc(image)} style={{left:rtl?width-xAt(image.col)-image.width-(image.x_offset||0):xAt(image.col)+(image.x_offset||0),top:yAt(image.row)+(image.y_offset||0),width:image.width,height:image.height,zIndex:image.source_artwork?0:image.layer==='background'?1:3,opacity:image.opacity??1}}/>)}
         </div>
       </div>
     </div>

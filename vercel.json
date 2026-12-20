@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "cd frontend && pnpm install --frozen-lockfile --ignore-scripts && pnpm build",
+  "functions": {
+    "main.py": { "maxDuration": 300, "includeFiles": "frontend/dist/**" }
+  },
+  "crons": [
+    { "path": "/api/maintenance/backup", "schedule": "0 3 * * *" }
+  ]
+}

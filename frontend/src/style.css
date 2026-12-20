@@ -13,3 +13,13 @@
 .template-trash-btn{color:#ac3539!important;border-color:#edc9c9!important}.template-trash-btn:hover{background:#fff2f2!important}
 .item-actions{flex-wrap:wrap}.item-card-head .item-amount{margin-left:auto;margin-right:6px;font-size:11px;color:#53717b;font-weight:500}.item-field-group{margin-top:14px;padding-top:10px;border-top:1px solid #e2e9eb}.item-field-group h5{font-size:12px;color:var(--muted);margin:0 0 9px;font-weight:650}.item-card .field-en{font-size:11px;line-height:1.15;margin-top:1px}.item-card .form-grid textarea{min-height:54px}.column-picker{display:flex;align-items:center;gap:8px}.column-picker select{min-width:0;flex:1}.summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.imported-amount{margin-top:10px;display:flex;align-items:end;gap:5px;flex-wrap:wrap;padding:8px;background:#f5f8f8;border-radius:6px}.imported-amount label{display:flex;flex-direction:column;gap:4px;min-width:100px;flex:1;font-size:12px}.imported-amount input{height:30px;padding:5px 8px;border:1px solid var(--line);border-radius:5px}
 .item-field-group h5 small{font-weight:400;margin-left:5px;font-size:10px;color:#87959c}
+.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;margin-bottom:18px}
+.settings-card{padding:20px;display:flex;flex-direction:column;gap:12px;align-items:stretch}
+.settings-card label,.versions-dialog label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:#475569}
+.settings-card input,.settings-card select,.versions-dialog select{padding:9px;border:1px solid #d7e0e9;border-radius:7px;background:white;color:#172c3e}
+.settings-card p{font-size:13px;color:#64748b;line-height:1.6;margin:0}
+.settings-card>.btn{align-self:flex-start}
+.settings-user{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #edf1f5;font-size:13px;flex-wrap:wrap}
+.settings-message{color:#02775f}
+.recovery-codes{display:flex;flex-wrap:wrap;gap:12px;background:#edf7f3;padding:10px;border-radius:8px}
+.recovery-codes strong{width:100%}.version-comparison{display:grid;gap:8px}.version-comparison>div{display:grid;grid-template-columns:100px 1fr 1fr;gap:8px;border-bottom:1px solid #e1e8ef;padding:8px;overflow-wrap:anywhere}.version-comparison>div span:nth-child(2){color:#9b4840}.version-comparison>div span:nth-child(3){color:#087b64}

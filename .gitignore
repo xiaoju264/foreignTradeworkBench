@@ -10,3 +10,7 @@ local-data/
 .env
 .test-output/
 *.log
+local-backups/
+.env.*
+!.env.example
+.vercel/

@@ -24,6 +24,7 @@ def _png(image):
 def _formulas(sheet):
     """Generate formulas referencing the actual expanded row and field coordinates."""
     fields = {}
+    values = {}
     repeated = {}
     for ri, row in enumerate(sheet["rows"]):
         for item in row["cells"]:
@@ -31,26 +32,34 @@ def _formulas(sheet):
             if key:
                 address = xl_rowcol_to_cell(ri, item["col"])
                 fields.setdefault(key, []).append(address)
+                values[address] = item.get("value")
                 repeated.setdefault(ri, {})[key] = address
     result = {}
     for ri, mapping in repeated.items():
         if all(key in mapping for key in ("item.quantity", "item.unit_price", "item.amount")):
             quantity, price = mapping["item.quantity"], mapping["item.unit_price"]
-            result[mapping["item.amount"]] = f'=IF(OR({quantity}="",{price}=""),"",ROUND({quantity}*{price},2))'
+            result[mapping["item.amount"]] = f'=IF(OR({quantity}="",{price}=""),"",ROUND({quantity}*{price},{sheet.get("money_precision",2)}))'
     sums = {"total_quantity": "quantity", "total_packages": "packages", "total_net_weight": "net_weight",
             "total_gross_weight": "gross_weight", "total_cbm": "cbm", "subtotal": "amount", "total_amount": "amount"}
     for key, item_key in sums.items():
         detail = fields.get("item." + item_key, [])
         if not detail:
             continue
-        expression = f'SUM({",".join(detail)})'
+        if key=="total_quantity" and (len(sheet.get("quantity_groups",{}))>1 or "?" in sheet.get("quantity_groups",{})):
+            continue
+        active_count=sum(1 for mapping in repeated.values() if any(
+            address and values.get(address) not in (None,"")
+            for address in (mapping.get("item.description"),mapping.get("item.sku"),mapping.get("item.quantity"))))
+        joined=",".join(detail)
+        expression = f'SUM({joined})'
         if key == "total_amount":
             for charge, sign in (("freight", "+"), ("insurance", "+"), ("discount", "-")):
                 if fields.get(charge):
                     expression += sign + fields[charge][0]
-            expression = f"ROUND({expression},2)"
+            expression = f'ROUND({expression},{sheet.get("money_precision",2)})'
         for address in fields.get("total." + key, []):
-            result[address] = "=" + expression
+            # Incomplete inputs stay blank instead of presenting zero as a verified total.
+            result[address] = f'=IF(OR(COUNT({joined})=0,COUNT({joined})<{active_count}),"",{expression})'
     return result
 
 
