@@ -17,4 +17,4 @@ export type Audit = {status:string;critical:number;warning:number;skill_availabl
 export type History = {cases:CaseRecord[];exports:{id:string;name:string;file_id:string;updated:string;status?:string;number?:string;operator?:string;type?:string}[]};
 
 export type User={id:string;username:string;display_name:string;role:string;active:boolean;mfa_enabled:boolean};
-export type AuthStatus={authenticated:boolean;required:boolean;can_setup?:boolean;production?:boolean;auto_backup?:boolean;user?:User};
+export type AuthStatus={authenticated:boolean;required:boolean;can_setup?:boolean;production?:boolean;auto_backup?:boolean;guest_access?:boolean;guest?:boolean;login_available?:boolean;user?:User};

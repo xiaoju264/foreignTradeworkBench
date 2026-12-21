@@ -2,7 +2,7 @@ import {api,json,downloadFile} from './api';
 import type {AuthStatus,User} from './types';
 import {useEffect,useState} from 'react';
 
-export function AccountPanel({auth,onRefresh}:{auth:AuthStatus;onRefresh:()=>Promise<void>}){
+export function AccountPanel({auth,onRefresh,onLogin}:{auth:AuthStatus;onRefresh:()=>Promise<void>;onLogin:()=>Promise<void>}){
   const [error,setError]=useState(''),[message,setMessage]=useState(''),[users,setUsers]=useState<User[]>([]),[operations,setOperations]=useState<{actor:string;action:string;target:string;created:string;result:string}[]>([]);
   const [username,setUsername]=useState('admin'),[password,setPassword]=useState(''),[old,setOld]=useState(''),[role,setRole]=useState('staff'),[code,setCode]=useState(''),[secret,setSecret]=useState(''),[recovery,setRecovery]=useState<string[]>([]),[passphrase,setPassphrase]=useState('');
   const [busy,setBusy]=useState(false),[newUser,setNewUser]=useState(''),[newUserPassword,setNewUserPassword]=useState('');
@@ -10,6 +10,7 @@ export function AccountPanel({auth,onRefresh}:{auth:AuthStatus;onRefresh:()=>Pro
   async function refresh(){if(administrator){setUsers(await api<User[]>('/users'));setOperations(await api<typeof operations>('/operations'));}}
   useEffect(()=>{void refresh().catch(e=>setError(e.message));},[auth.user?.id]);
   async function run(action:()=>Promise<void>){setBusy(true);setError('');setMessage('');try{await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  if(auth.guest)return <section className="page-view settings-view"><div className="page-title"><div><h1>临时访客工作区</h1><p>当前可以免登录制单，保存的资料归属本浏览器的访客会话。</p></div></div><div className="history-card settings-card"><h3>访问方式</h3><p>管理员账号仍可管理原有业务记录、用户权限和加密备份。</p>{auth.login_available&&<button className="btn primary" onClick={()=>void onLogin()}>登录管理员账号</button>}</div></section>;
   return <section className="page-view settings-view"><div className="page-title"><div><h1>安全与备份</h1><p>管理访问权限、双因素认证、备份与操作记录。</p></div></div>
     {error&&<p className="error-text">{error}</p>}{message&&<p className="settings-message">{message}</p>}
     <div className="settings-grid">
