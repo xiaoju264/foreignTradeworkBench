@@ -22,10 +22,10 @@ from PIL import Image
 from .accounts import Accounts
 from .audit import audit_case
 from .domain import CONTRACT_FIELDS, FIELDS, ITEM_FIELDS, NUMERIC_ITEM_FIELDS, TOTAL_FIELDS, NUMBER_FIELDS, NUMBER_STYLES, document_number, empty_case
-from .intake import extract_file, import_excel_template, ocr_image, pdf_page_image
+from .intake import extract_file, extract_from_image_blocks, import_excel_template, ocr_image, pdf_page_image
 from .storage import Conflict, Store
 from .templates import builtin_templates, render_sheet
-from .workbook import workbook_bytes
+from .workbook import export_workbook, workbook_bytes
 from .languages import DOC_TYPES, LANGUAGES
 from .upload_security import MAX_FILE, ALLOWED, validate_upload
 
@@ -395,9 +395,18 @@ def create_app(data_dir=None, password=None, production=None, guest_access=None)
                 raise HTTPException(422,"存在预审异常，请修正、记录确认理由或导出草稿")
         results=[]
         for template in templates:
-            sheet=render_sheet(store.hydrate(template),store.hydrate(case),draft=draft)
+            hydrated_template=store.hydrate(template)
+            sheet=render_sheet(hydrated_template,store.hydrate(case),draft=draft)
+            original_xlsx=None
+            src_fid=hydrated_template.get("source_xlsx_file_id")
+            if src_fid:
+                try:
+                    if all_access(request) or store.file_owner(src_fid)==owner(request):
+                        original_xlsx=store.blob_bytes("files",src_fid)
+                except Exception:
+                    original_xlsx=None
             filename=f"{template['type']}_{_safe_filename(document_number(case,template['type']) or case['name'])}_{sheet['language']}_{uuid4().hex[:6]}{'_DRAFT' if draft else ''}.xlsx"
-            results.append((template,filename,workbook_bytes(sheet)))
+            results.append((template,filename,export_workbook(sheet,template=hydrated_template,original_xlsx_bytes=original_xlsx)))
         store.record_exports({**case,"export_draft":draft,"confirmation":confirmation},results,case_owner,actor(request),checks)
         logged(request,"export.draft" if draft else "export.issued",case["id"])
         if len(results)==1:
@@ -440,18 +449,33 @@ def create_app(data_dir=None, password=None, production=None, guest_access=None)
         with Image.open(io.BytesIO(raw)) as im: media=Image.MIME.get(im.format,"application/octet-stream")
         return Response(raw,media_type=media)
 
-    def worker(job_id,filename,content,purpose,doc_type,account):
+    def worker(job_id,filename,content,purpose,doc_type,account,file_id=None):
         store.update_job(job_id,{"status":"processing"})
         try:
             if purpose=="template":
                 if filename.lower().endswith(".xlsx"):
-                    result=import_excel_template(filename,content,doc_type)
+                    result=import_excel_template(filename,content,doc_type,source_file_id=file_id)
                 else:
                     image=pdf_page_image(content) if filename.lower().endswith(".pdf") else content
                     from .image_template import deskew_template_image,image_template
                     image=deskew_template_image(image)
                     blocks,width,height=ocr_image(image)
                     result=image_template(Path(filename).stem,doc_type,image,blocks,width,height)
+            elif purpose=="document":
+                if filename.lower().endswith(".xlsx"):
+                    extracted=extract_file(filename,content)
+                    inferred_type=extracted.get("inferred_doc_type") or doc_type
+                    tmpl=import_excel_template(filename,content,inferred_type,source_file_id=file_id)
+                    result={**extracted,"template":tmpl}
+                else:
+                    image=pdf_page_image(content) if filename.lower().endswith(".pdf") else content
+                    from .image_template import deskew_template_image,image_template
+                    image=deskew_template_image(image)
+                    blocks,width,height=ocr_image(image)
+                    extracted=extract_from_image_blocks(image,blocks,width,height)
+                    inferred_type=extracted.get("inferred_doc_type") or doc_type
+                    tmpl=image_template(Path(filename).stem,inferred_type,image,blocks,width,height)
+                    result={**extracted,"template":tmpl}
             else:
                 result=extract_file(filename,content)
             store.update_job(job_id,{"status":"completed","result":store.compact(result,account)})
@@ -459,9 +483,9 @@ def create_app(data_dir=None, password=None, production=None, guest_access=None)
             LOG.warning("Intake failed: %s",type(error).__name__)
             store.update_job(job_id,{"status":"failed","error":"文件识别失败，请检查格式或更换清晰的文件。"})
     def verify_intake(filename,purpose,doc_type):
-        if purpose not in {"data","template","external"} or doc_type not in DOC_TYPES: raise ValueError("上传用途无效")
+        if purpose not in {"data","template","external","document"} or doc_type not in DOC_TYPES: raise ValueError("上传用途无效")
         suffix=Path(filename).suffix.lower()
-        if suffix not in ALLOWED or purpose=="template" and suffix in {".docx",".txt"}: raise ValueError("文件格式不支持")
+        if suffix not in ALLOWED or purpose in {"template","document"} and suffix in {".docx",".txt"}: raise ValueError("文件格式不支持")
     def submit(request,filename,payload,purpose,doc_type,job_id=None):
         verify_intake(filename,purpose,doc_type);validate_upload(filename,payload)
         if not job_id and store.active_jobs(owner(request))>=10: raise HTTPException(429,"识别任务繁忙，请稍后再试")
@@ -470,7 +494,7 @@ def create_app(data_dir=None, password=None, production=None, guest_access=None)
         if job_id: store.update_job(job_id,job)
         else: store.create_job(job,owner(request))
         logged(request,"intake.upload",identity)
-        args=(job["id"],filename,payload,purpose,doc_type,owner(request))
+        args=(job["id"],filename,payload,purpose,doc_type,owner(request),identity)
         if store.remote: worker(*args)
         else: executor.submit(worker,*args)
         return store.get_job(job["id"])[1]

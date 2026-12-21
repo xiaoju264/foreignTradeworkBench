@@ -74,7 +74,7 @@ def _lines(image):
             ys = np.flatnonzero(vertical[:,x] > 0)
             if len(ys):
                 vrules.append((x,int(ys[0]),1,int(ys[-1]-ys[0]+1)))
-    return horizontal, contour(horizontal), vrules
+    return horizontal, vertical, contour(horizontal), vrules
 
 
 def _find_table(image, blocks, horizontal, vertical):
@@ -182,6 +182,19 @@ def deskew_template_image(payload):
     import numpy as np
     with Image.open(io.BytesIO(payload)) as original:
         image = ImageOps.exif_transpose(original).convert("RGB")
+    # Strip dark smartphone screenshot letterbox bars (e.g. WeChat image viewer black top/bottom)
+    arr_raw = np.asarray(image)
+    row_luma = arr_raw.mean(axis=(1, 2))
+    non_dark_y = np.flatnonzero(row_luma > 42)
+    if len(non_dark_y) >= image.height * 0.25:
+        top_bar, bot_bar = int(non_dark_y[0]), int(non_dark_y[-1]) + 1
+        if top_bar > image.height * 0.06 or (image.height - bot_bar) > image.height * 0.06:
+            col_luma = arr_raw[top_bar:bot_bar].mean(axis=(0, 2))
+            non_dark_x = np.flatnonzero(col_luma > 42)
+            left_bar = int(non_dark_x[0]) if len(non_dark_x) else 0
+            right_bar = int(non_dark_x[-1]) + 1 if len(non_dark_x) else image.width
+            if right_bar - left_bar >= image.width * 0.45 and bot_bar - top_bar >= image.height * 0.25:
+                image = image.crop((left_bar, top_bar, right_bar, bot_bar))
     sample = image.copy()
     sample.thumbnail((1400, 1400))
     gray = cv2.cvtColor(np.asarray(sample), cv2.COLOR_RGB2GRAY)
@@ -207,112 +220,18 @@ def deskew_template_image(payload):
 def image_template(name, doc_type, payload, blocks, width, height):
     with Image.open(io.BytesIO(payload)) as original:
         image = ImageOps.exif_transpose(original).convert('RGB').resize((width,height))
-    horizontal, hlines, vlines = _lines(image)
+    horizontal, vertical, hlines, vlines = _lines(image)
     table = _find_table(image, blocks, horizontal, vlines)
     if not table:
         from .banded_template import banded_template, styled_text_layout
+        from .layout_reconstructor import reconstruct_freeform_template
+        # Only use the compact FROM/TO card-style banded template when the header actually has that minimal card structure.
         styled = banded_template(name, doc_type, image, blocks)
         if styled:
             return styled
-        # Text-only samples retain the existing editable layout importer.
+        freeform = reconstruct_freeform_template(name, doc_type, image, blocks, horizontal, vertical, hlines, vlines)
+        if freeform:
+            return freeform
         return styled_text_layout(name, doc_type, image, blocks)
-    xs, table_top, table_bottom, capacity, known = table
-    if any('packing list' in b['text'].casefold() or b['text'].strip() == '装箱单' for b in blocks):
-        doc_type = 'PL'
-    fields = _bind_labels(blocks,width,height,hlines,vlines,table_top,table_bottom)
-    remark = next((b for b in blocks if _head(b['text']) in {'remarks','notes','备注'} and b['box'][1]>table_bottom),None)
-    if remark:
-        underlines=sorted([v for v in hlines if v[1]>remark['box'][3] and v[0]<width*.28 and v[2]>width*.23 and v[3]<8],key=lambda v:v[1])
-        if underlines:
-            fields=[f for f in fields if f[0]!='notes']
-            line_height=max(18,round(height*.019))
-            for i,(x,y,w,_) in enumerate(underlines[:4]):
-                fields.append(('notes' if i==0 else f'remarks_{i+1}',f'备注 {i+1}',(x+3,y-line_height,x+w-3,y-2)))
-    replacements = set()
-    for b in blocks:
-        original = b['text'].strip()
-        if re.fullmatch(r'COMPANY\s+NAME\s+CO[.,\s]+LTD\.?',original,re.I) or original == '公司名称有限公司':
-            key='seller_name_cn' if original == '公司名称有限公司' else 'seller_name'
-            rect=tuple(b['box'])
-            fields.append((key,'中文公司名称' if key.endswith('_cn') else '公司英文名称',rect))
-            replacements.add((key,rect))
-    if replacements:
-        # Clear only the sample company-name glyphs so that the original gradient
-        # and surrounding branding remain visible under a new company name.
-        import numpy as np
-        pixels=np.asarray(image).copy()
-        for _,(x1,y1,x2,y2) in replacements:
-            left,top,right,bottom=max(0,x1-2),max(0,y1-2),min(width,x2+2),min(height,y2+2)
-            if top>=4 and bottom+4<height and right>left:
-                above=np.median(pixels[top-4:top,left:right],axis=(0,1))
-                below=np.median(pixels[bottom:bottom+4,left:right],axis=(0,1))
-                weights=np.linspace(0,1,bottom-top)[:,None,None]
-                pixels[top:bottom,left:right]=np.round(above[None,None,:]*(1-weights)+below[None,None,:]*weights)
-        image=Image.fromarray(pixels)
-    col_fields = []
-    for left,right in zip(xs,xs[1:]):
-        found = [b for b in known if left <= (b['box'][0]+b['box'][2])/2 < right]
-        binding = next((_header(b['text']) for b in found if _header(b['text'])), None)
-        if not binding:
-            binding = (f'custom_col_{len(col_fields)+1}', '商品字段 ' + str(len(col_fields)+1))
-        col_fields.append(binding)
-    # Use the reference geometry as the worksheet grid. Tiny near-duplicate edges are snapped together.
-    total_labels={'quantity':('total.total_quantity','总数量'),'net_weight':('total.total_net_weight','总净重'),'gross_weight':('total.total_gross_weight','总毛重'),'cbm':('total.total_cbm','总体积'),'packages':('total.total_packages','总件数'),'amount':('total.total_amount','总金额')}
-    end_rules=[y for x,y,w,h in hlines if y>table_bottom+12 and y<table_bottom+height*.09 and w>=width*.55 and h<=8]
-    if end_rules:
-        total_end=min(end_rules)
-        for (key,_),left,right in zip(col_fields,xs,xs[1:]):
-            if key in total_labels:
-                fields.append((*total_labels[key],(left,table_bottom+2,right,total_end-2)))
-    x_edges = sorted({0,width,*xs,*(v for _,_,r in fields for v in (r[0],r[2]))})
-    x_edges = _clusters(x_edges, max(6,width//100))
-    if len(x_edges) > 41:
-        x_edges = _clusters(x_edges, max(12,width//75))
-    x_edges = sorted({0,width,*x_edges})
-    if len(x_edges) > 41:
-        x_edges = sorted({0,width,*xs,*(round(v/30)*30 for _,_,r in fields for v in (r[0],r[2]) if 0<v<width)})
-    if len(x_edges) > 41:
-        from .banded_template import styled_text_layout
-        return styled_text_layout(name,doc_type,image,blocks)
-    y_edges = _clusters([0,height,table_top,table_bottom,*(v for _,_,r in fields for v in (r[1],r[3]))],max(5,height//160))
-    y_edges = sorted({0,height,table_top,table_bottom,*[y for y in y_edges if 0<y<table_top or table_bottom<y<height]})
-    # Very large blank bands are split into ordinary rows to stay within Excel's height limit.
-    extra = [y for a,b in zip(y_edges,y_edges[1:]) if a!=table_top for y in range(a+400,b,400)]
-    y_edges = sorted(set(y_edges+extra))
-    row_index = y_edges.index(table_top)
-    footer_index = y_edges.index(table_bottom)
-    capacity = max(1,min(30,capacity))
-    rows = [row([], max(1,(b-a)/capacity if a==table_top else b-a), a==table_top) for a,b in zip(y_edges,y_edges[1:])]
-    rows[row_index]['min_repeat'] = capacity
-    occupied = set()
-    field_labels = {}
-    def idx(edges,value):
-        return min(range(len(edges)), key=lambda i:abs(edges[i]-value))
-    def add(field,label,rect,detail=False):
-        x1,y1,x2,y2 = rect
-        ci,ce = idx(x_edges,x1),idx(x_edges,x2)
-        ri,re = (row_index,row_index+1) if detail else (idx(y_edges,y1),idx(y_edges,y2))
-        if ci>=ce or ri>=re or ri>=len(rows) or any((r,c) in occupied for r in range(ri,re) for c in range(ci,ce)):
-            return
-        if ri!=row_index and ri<=row_index<re:
-            return
-        occupied.update((r,c) for r in range(ri,re) for c in range(ci,ce))
-        field_labels[field]=label
-        fill = _color(image,(x1,y1,x2,min(y2,y1+15)))
-        style = {'font':'Arial','size':max(10,min(20,(y2-y1)*.48 if not detail else 17)),'color':'162A40','align':'center' if detail else 'left','wrap':True, 'fill':fill, 'border':detail,'border_color':'708090'}
-        value = cell(ci,field=field,span=ce-ci,row_span=re-ri,style=style)
-        value['artwork_field'] = True
-        if (field,tuple(rect)) in replacements:
-            value['style'].update(font='Times New Roman',size=min(26,max(12,(y2-y1)*.50)),bold=True,color='15233D',wrap=False)
-        rows[ri]['cells'].append(value)
-    for field,label,rect in fields:
-        add(field,label,rect)
-    for (key,label),left,right in zip(col_fields,xs,xs[1:]):
-        add('item.'+key,label,(left,table_top,right,table_bottom),True)
-    # The bottom segment includes the original totals, footer, logos, graphic accents and attribution.
-    assets=[]
-    for ri,top,bottom in [(0,0,table_top),(row_index,table_top,table_bottom),(footer_index,table_bottom,height)]:
-        if bottom>top:
-            assets.append({'row':ri,'col':0,'width':width,'height':bottom-top,'data':_png(image.crop((0,top,width,bottom))),'layer':'background','source_artwork':True})
-    from .native_template import native_template
-    return native_template(validate_template({'name':name,'type':doc_type,'visual_layout':True,'field_labels':field_labels,'columns':[b-a for a,b in zip(x_edges,x_edges[1:])],'rows':rows,'images':assets,'page':{'paper':'A4','orientation':'portrait' if height>=width else 'landscape','margin':.12},'warnings':['原图版式、底色和图案已保留。蓝绿色区域为识别到的可填写字段，请核对字段绑定。']}))
+    from .layout_reconstructor import reconstruct_ruled_template
+    return reconstruct_ruled_template(name, doc_type, image, blocks, horizontal, vertical, hlines, vlines, table)

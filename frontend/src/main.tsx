@@ -7,7 +7,7 @@ import {Versions} from './Versions';
 import {Sheet} from './Sheet';
 import {TemplateThumbnail} from './TemplateThumbnail';
 import {blankTemplate,TemplateEditor} from './TemplateEditor';
-import {Intake} from './Intake';
+import {Intake, type IntakeApplyOptions} from './Intake';
 import {ProductDescription} from './ProductDescription';
 import {appendProductColumn,computedFieldFallback,newCustomKey,packingKeys,parseProductTable,productFieldCatalog,templateBindings} from './fieldCatalog';
 import type {FormField} from './fieldCatalog';
@@ -114,7 +114,48 @@ function App(){
     catch(e){setError((e as Error).message);}finally{setMovingTemplate(undefined);}
   }
   function useTemplate(t:Template){setShowTrash(false);localStorage.setItem('trade-last-type',t.type);if(t.id&&current.current&&current.current.document_settings?.[t.type]?.template_id!==t.id){const select=(old:CaseRecord)=>({...old,document_settings:{...old.document_settings,[t.type]:{...old.document_settings?.[t.type],template_id:t.id}}});if(current.current.id||changed.current)update(select);else{current.current=select(current.current);setRecord(current.current);}}if(t.id)lastTemplates.current[t.type]=t.id;setTemplate(t);setView('workbench');setAudit(undefined);if(!t.builtin&&[...templateBindings(t).keys()].some(k=>!k.startsWith('item.')&&!(bootstrap?.computed_fields??computedFieldFallback).includes(k)))setSection('template_fields');else if(section==='template_fields'||section==='bank'||section==='contract')setSection('party');}
-  function applyIntake(candidates:Candidate[],items:Item[],file?:{id:string;name:string},docType?:string,mode?:'append'|'replace'){if(!record)return;if(intake==='external'){const values=Object.fromEntries(candidates.map(c=>[c.field,c.value]));update(old=>({...old,external_documents:[...(old.external_documents||[]),{name:file?.name||'外部单证',type:docType,fields:values,items,file_id:file?.id}],attachments:file?[...(old.attachments||[]),file]:old.attachments}));flash('已添加预审资料');}else{const applicable=candidates.filter(c=>!c.field.startsWith('total_')).map(c=>c.field==='invoice_no'&&template?{...c,field:bootstrap?.number_fields?.[template.type]||c.field}:c);const conflicts=applicable.filter(c=>record.fields[c.field]&&String(record.fields[c.field])!==String(c.value));if(conflicts.length&&!window.confirm(`${conflicts.length} 个已填写字段的值与识别结果不同，确认应用所选新值？`))return;update(old=>({...old,fields:{...old.fields,...Object.fromEntries(applicable.map(c=>[c.field,c.value]))},items:items.length?(mode==='replace'?items:[...old.items.filter(i=>i.description||i.sku||i.quantity),...items]):old.items,attachments:file?[...(old.attachments||[]),file]:old.attachments}));flash(`已填入 ${applicable.length} 个字段及 ${items.length} 条商品`);}setIntake(undefined);}
+  async function applyIntake(candidates:Candidate[],items:Item[],options:IntakeApplyOptions={}){
+    if(!record)return;
+    const {file,docType,mode='append',template:rebuiltTemplate,numberStyle,openEditor}=options;
+    if(intake==='external'){
+      const values=Object.fromEntries(candidates.map(c=>[c.field,c.value]));
+      update(old=>({...old,external_documents:[...(old.external_documents||[]),{name:file?.name||'外部单证',type:docType,fields:values,items,file_id:file?.id,number_style:numberStyle}],attachments:file?[...(old.attachments||[]),file]:old.attachments}));
+      flash('已添加预审资料');
+      setIntake(undefined);
+      return;
+    }
+    const activeType=rebuiltTemplate?.type||template?.type||'CI';
+    const applicable=candidates.filter(c=>!c.field.startsWith('total_')).map(c=>c.field==='invoice_no'?{...c,field:bootstrap?.number_fields?.[activeType]||c.field}:c);
+    if(!rebuiltTemplate){
+      const conflicts=applicable.filter(c=>record.fields[c.field]&&String(record.fields[c.field])!==String(c.value));
+      if(conflicts.length&&!window.confirm(`${conflicts.length} 个已填写字段的值与识别结果不同，确认应用所选新值？`))return;
+    }
+    update(old=>({
+      ...old,
+      ...(rebuiltTemplate&&file?.name?{name:file.name.replace(/\.[^.]+$/,'')}:{}),
+      ...(numberStyle&&numberStyle!=='auto'?{number_style:numberStyle}:{}),
+      fields:{...old.fields,...Object.fromEntries(applicable.map(c=>[c.field,c.value]))},
+      items:items.length?(mode==='replace'?items:[...old.items.filter(i=>i.description||i.sku||i.quantity),...items]):old.items,
+      attachments:file?[...(old.attachments||[]),file]:old.attachments,
+    }));
+    setIntake(undefined);
+    if(rebuiltTemplate){
+      if(openEditor){
+        setEditor(rebuiltTemplate);
+        flash(`已填入 ${applicable.length} 个字段及 ${items.length} 条商品，请在右侧微调并保存模板`);
+      }else{
+        try{
+          await saveTemplate(rebuiltTemplate);
+          flash(`已按原件生成单证模板，并填入 ${applicable.length} 个字段及 ${items.length} 条商品`);
+        }catch(e){
+          setEditor(rebuiltTemplate);
+          setError((e as Error).message);
+        }
+      }
+    }else{
+      flash(`已填入 ${applicable.length} 个字段及 ${items.length} 条商品`);
+    }
+  }
   async function check(){if(!current.current||!template)return;setChecking(true);try{setAudit(await api<Audit>('/audits',json('POST',{case:current.current,type:template.type,template})));}catch(e){setError((e as Error).message);}finally{setChecking(false);}}
   function exportIsCurrent(){const context=exportContext.current;return !!current.current&&!!context&&context.epoch===generation.current&&context.signature===signature(current.current);}
   async function doExport(templates:Template[],draft=false,confirmation=''){if(!exportIsCurrent()){flash('资料已修改，请重新预审并导出');return;}setExporting(true);try{if(!await saveNow(true))return;if(!exportIsCurrent()){flash('资料已修改，请重新预审并导出');return;}await download({case:current.current,templates,draft,confirmation});flash(draft?'Excel 草稿已导出':'Excel 已导出');setExportTemplates(undefined);setAudit(undefined);exportContext.current=undefined;}catch(e){setError((e as Error).message);}finally{setExporting(false);}}
