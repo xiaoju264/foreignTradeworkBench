@@ -1,4 +1,4 @@
-# 外贸单证工作台 V1.2.1
+# 外贸单证工作台 V1.2.2
 
 React + FastAPI 单证工作台，支持报价单（QT）、形式发票（PI）、销售合同（SC）、商业发票（CI）、装箱单（PL）和自定义单证。OCR 在服务端通过 RapidOCR 和 ONNX 模型运行。
 
@@ -21,7 +21,7 @@ V1.2.1 新增 10 套按单证用途独立设计的内置模板，完整调研依
 - 历史记录支持版本对比、恢复、回收站、导出文件复用及再次下载。
 - 安全与备份内可设置登录账号、密码、双因素认证和角色管理，管理员可查看操作记录、生成加密备份。
 
-本机开放访问模式仅适用于绑定 127.0.0.1 的个人电脑。设置管理员账号后，现有本机资料自动转入该账号；生产模式必须启用登录保护。
+本机开放访问模式仅适用于绑定 127.0.0.1 的个人电脑。设置管理员账号后，现有本机资料自动转入该账号。线上暂时允许直接进入访客工作台，每个浏览器有独立的访客资料空间；管理员可在「安全与备份」中主动登录。设置 Vercel 环境变量 `WORKBENCH_REQUIRE_LOGIN=1` 并重新部署可恢复强制登录。
 
 ## 开发与测试
 
@@ -56,7 +56,7 @@ Vercel Hobby 的默认函数请求/响应大小限制为 4.5 MB，上传和大�
 
 1. 本地 Git 仓库仅包含代码。创建私有 GitHub 仓库，再通过 Vercel 导入代码；项目根目录选择本仓库，Framework Preset 选择 FastAPI。也可安装 Vercel CLI 后部署。
 2. 准备托管 PostgreSQL 和私有 S3 兼容存储，例如 Neon PostgreSQL 和 Cloudflare R2。实际免费额度、付款方式及使用条款以服务商当前账户和公示计划为准。
-3. 在 Vercel 项目 Environment Variables 配置 DATABASE_URL、WORKBENCH_S3_BUCKET、WORKBENCH_S3_ENDPOINT、WORKBENCH_S3_REGION、WORKBENCH_S3_ACCESS_KEY、WORKBENCH_S3_SECRET_KEY、WORKBENCH_USERNAME 与 WORKBENCH_PASSWORD。首次管理员密码至少 12 位，之后可通过工作台修改。生产与预览应用应分别使用不同数据库/对象存储。
+3. 在 Vercel 项目 Environment Variables 配置 DATABASE_URL、WORKBENCH_S3_BUCKET、WORKBENCH_S3_ENDPOINT、WORKBENCH_S3_REGION、WORKBENCH_S3_ACCESS_KEY、WORKBENCH_S3_SECRET_KEY、WORKBENCH_USERNAME 与 WORKBENCH_PASSWORD。首次管理员密码至少 12 位，之后可通过工作台修改。免登录期间仍可设置该密码，以便主动登录管理员账号。生产与预览应用应分别使用不同数据库/对象存储。
 4. 对象存储需保持私有，设置允许正式访问域名从浏览器 PUT 上传、GET 读取所需对象的 CORS 规则，设置 incoming/ 临时上传对象过期策略。凭据只在服务端环境变量中保存。
 5. 可配置 CRON_SECRET 和 WORKBENCH_BACKUP_PASSPHRASE 启用每日加密云端备份。部署配置每日 UTC 03:00 触发备份接口，经 Bearer 密钥验证；备份保存于私有 bucket 的 backups/ 路径。
 6. 如需迁移本地数据，可以先在本地下载加密备份，在首次部署初始化之前，使用下面的云端恢复命令导入空数据库和私有对象存储；再部署应用。部署后测试登录、照片模板导入、图片预览、批量导出、附件隔离、函数冷启动后历史恢复、备份及下载。通过后绑定域名，按 Vercel 提示在阿里云 DNS 设置对应的解析记录。

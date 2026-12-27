@@ -22,9 +22,15 @@ def _missing(value):
 
 
 def _skill_path():
-    configured=os.getenv("TRADE_SKILL_DIR")
-    directory=Path(configured) if configured else Path.home()/".codex"/"skills"/"check-trade-document-consistency"
-    path=directory/"scripts"/"check_trade_documents.py"
+    configured = os.getenv("TRADE_SKILL_DIR")
+    if configured:
+        directory = Path(configured)
+    else:
+        try:
+            directory = Path.home() / ".codex" / "skills" / "check-trade-document-consistency"
+        except RuntimeError:
+            return None
+    path = directory / "scripts" / "check_trade_documents.py"
     return path if path.is_file() else None
 
 

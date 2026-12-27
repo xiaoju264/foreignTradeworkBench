@@ -6,6 +6,20 @@ from PIL import Image as PillowImage
 from xlsxwriter.utility import xl_rowcol_to_cell
 
 
+_XLSX_BORDER_STYLES = {"thin": 1, "medium": 2, "dashed": 3, "dotted": 4, "thick": 5, "double": 6, "hair": 7}
+
+
+def export_workbook(sheet, template=None, original_xlsx_bytes=None):
+    """Export via OpenPyXL in-place fill when an unaltered original .xlsx template is available; otherwise XlsxWriter."""
+    if template and original_xlsx_bytes:
+        from .excel_fidelity import can_fill_original_workbook, fill_original_workbook
+        if can_fill_original_workbook(template, original_xlsx_bytes):
+            try:
+                return fill_original_workbook(original_xlsx_bytes, template, sheet, draft=bool(sheet.get("draft")))
+            except Exception:
+                pass
+    return workbook_bytes(sheet)
+
 def _image(asset):
     image = PillowImage.open(io.BytesIO(base64.b64decode(asset["data"]))).convert("RGBA")
     opacity = max(0, min(1, float(asset.get("opacity", 1))))
@@ -112,7 +126,7 @@ def workbook_bytes(sheet):
                 for side in ("top", "bottom", "left", "right"):
                     color = style.get("border_"+side)
                     if color:
-                        props[side] = 1
+                        props[side] = _XLSX_BORDER_STYLES.get(style.get("border_"+side+"_style", "thin"), 1)
                         props[side+"_color"] = "#"+color
                 key = tuple(sorted(props.items()))
                 fmt = formats.get(key)

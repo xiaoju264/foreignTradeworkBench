@@ -110,7 +110,7 @@ class V12ApiTest(unittest.IsolatedAsyncioTestCase):
         import time
         from backend.accounts import _totp
         with tempfile.TemporaryDirectory() as directory:
-            transport=httpx.ASGITransport(app=create_app(Path(directory),password="test-password",production=True))
+            transport=httpx.ASGITransport(app=create_app(Path(directory),password="test-password",production=True,guest_access=False))
             async with httpx.AsyncClient(transport=transport,base_url="https://test") as client:
                 self.assertEqual((await client.post("/api/auth/login",json={"password":"test-password"},headers={"Origin":"https://wrong"})).status_code,403)
                 self.assertEqual((await client.post("/api/auth/login",json={"password":"test-password"})).status_code,200)

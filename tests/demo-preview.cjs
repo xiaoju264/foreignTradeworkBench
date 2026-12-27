@@ -7,7 +7,7 @@ async function main(){
   try{
     const page=await browser.newPage({viewport:{width:1440,height:900}});
     await page.goto('http://127.0.0.1:8000/');
-    await page.getByText('HANGZHOU HAIPAI IMPORT & EXPORT CO., LTD.',{exact:true}).waitFor();
+    await page.getByText('Hangzhou Hypex Imp. & Exp. CO., LTD.',{exact:true}).waitFor();
     const preview=page.locator('.preview-panel');
     const label=await preview.getByText('Buyer',{exact:true}).boundingBox();
     const value=await preview.getByText('NORTHSTAR IMPORTS LTD.',{exact:true}).first().boundingBox();

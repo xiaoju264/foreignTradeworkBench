@@ -1,9 +1,11 @@
+import hashlib
 import io
 import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -20,10 +22,10 @@ from PIL import Image
 from .accounts import Accounts
 from .audit import audit_case
 from .domain import CONTRACT_FIELDS, FIELDS, ITEM_FIELDS, NUMERIC_ITEM_FIELDS, TOTAL_FIELDS, NUMBER_FIELDS, NUMBER_STYLES, document_number, empty_case
-from .intake import extract_file, import_excel_template, ocr_image, pdf_page_image
+from .intake import extract_file, extract_from_image_blocks, import_excel_template, ocr_image, pdf_page_image
 from .storage import Conflict, Store
 from .templates import builtin_templates, render_sheet
-from .workbook import workbook_bytes
+from .workbook import export_workbook, workbook_bytes
 from .languages import DOC_TYPES, LANGUAGES
 from .upload_security import MAX_FILE, ALLOWED, validate_upload
 
@@ -63,8 +65,12 @@ def _download(payload, filename, media_type):
     return Response(payload, media_type=media_type, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
 
 
-def create_app(data_dir=None, password=None, production=None):
+def create_app(data_dir=None, password=None, production=None, guest_access=None):
     production = (os.getenv("WORKBENCH_PRODUCTION", "0") == "1" or bool(os.getenv("VERCEL"))) if production is None else production
+    # Disable mandatory login for the temporary hosted release. Set this
+    # environment variable to 1 to restore the original sign-in requirement.
+    if guest_access is None:
+        guest_access=production and os.getenv("WORKBENCH_REQUIRE_LOGIN","0")!="1"
     database_url = os.getenv("DATABASE_URL") if data_dir is None else None
     if os.getenv("VERCEL") and not database_url:
         raise RuntimeError("Vercel 需要持久化 DATABASE_URL")
@@ -92,7 +98,7 @@ def create_app(data_dir=None, password=None, production=None):
         if secret and secret!="replace-with-a-unique-long-password":
             try: accounts.create(os.getenv("WORKBENCH_USERNAME","admin"),secret,"管理员",first=True)
             except Conflict: pass
-        elif production:
+        elif production and not guest_access:
             raise RuntimeError("正式环境需要至少 12 位的初始 WORKBENCH_PASSWORD")
     executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="workbench-intake")
     backup_secret=os.getenv("WORKBENCH_BACKUP_PASSPHRASE","")
@@ -119,7 +125,7 @@ def create_app(data_dir=None, password=None, production=None):
             stop_backup.set()
             executor.shutdown(wait=False)
 
-    app=FastAPI(title="外贸单证工作台 V1.2.1",docs_url=None if production else "/api/docs",redoc_url=None,openapi_url=None if production else "/api/openapi.json",lifespan=lifespan)
+    app=FastAPI(title="外贸单证工作台 V1.2.2",docs_url=None if production else "/api/docs",redoc_url=None,openapi_url=None if production else "/api/openapi.json",lifespan=lifespan)
 
     @app.exception_handler(ValueError)
     async def value_error(request,error):
@@ -143,6 +149,9 @@ def create_app(data_dir=None, password=None, production=None):
         return None if all_access(request) else owner(request)
     def admin(request):
         if user(request)["role"]!="admin": raise HTTPException(403,"需要管理员权限")
+    def require_account(request):
+        if not owner(request) or user(request)["role"]=="guest":
+            raise HTTPException(403,"请先登录访问账号")
     def authorize(request,kind,identity,write=False):
         record_owner=store.owner(kind,identity)
         if record_owner!=owner(request) and (not all_access(request) or write and user(request)["role"]!="admin"):
@@ -159,11 +168,28 @@ def create_app(data_dir=None, password=None, production=None):
 
     @app.middleware("http")
     async def guard(request:Request,call_next):
-        required=accounts.enabled()
-        loopback=request.client and request.client.host in {"127.0.0.1","::1","localhost","testclient"}
-        request.state.user=accounts.resolve(request.cookies.get("workbench_session","")) if required else ({"id":"","username":"local","display_name":"本机","role":"admin","mfa_enabled":False} if loopback and not production else None)
-        request.state.required=required
         path=request.url.path
+        account_available=accounts.enabled()
+        loopback=request.client and request.client.host in {"127.0.0.1","::1","localhost","testclient"}
+        account=accounts.resolve(request.cookies.get("workbench_session","")) if account_available else None
+        new_guest_token=None
+        if account:
+            request.state.user=account
+        elif guest_access and path.startswith("/api/") and path not in {"/api/health","/api/maintenance/backup"}:
+            # A random HttpOnly browser token maps to its own private workspace.
+            # Existing account records and other visitors' records stay scoped.
+            token=request.cookies.get("workbench_guest","")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):
+                token=secrets.token_urlsafe(32)
+                new_guest_token=token
+            identity="guest:"+hashlib.sha256(token.encode()).hexdigest()
+            request.state.user={"id":identity,"username":"visitor","display_name":"临时访客","role":"guest","active":True,"mfa_enabled":False}
+        elif loopback and not production and not account_available:
+            request.state.user={"id":"","username":"local","display_name":"本机","role":"admin","mfa_enabled":False}
+        else:
+            request.state.user=None
+        request.state.account_available=account_available
+        request.state.required=account_available and (not guest_access or bool(account))
         if path.startswith("/api/") and path not in {"/api/auth/status","/api/auth/login","/api/auth/setup","/api/health","/api/maintenance/backup"} and not user(request):
             return JSONResponse({"detail":"请先登录"},401)
         if path.startswith("/api/") and request.method not in {"GET","HEAD","OPTIONS"}:
@@ -173,6 +199,8 @@ def create_app(data_dir=None, password=None, production=None):
             if origin and origin!=expected:
                 return JSONResponse({"detail":"请求来源不匹配"},403)
         response=await call_next(request)
+        if new_guest_token:
+            response.set_cookie("workbench_guest",new_guest_token,httponly=True,secure=production,samesite="strict",max_age=30*24*3600)
         response.headers["X-Content-Type-Options"]="nosniff"
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Referrer-Policy"]="no-referrer"
@@ -182,10 +210,12 @@ def create_app(data_dir=None, password=None, production=None):
 
     @app.get("/api/health")
     def health():
-        return {"status":"ok","version":"1.2.1"}
+        return {"status":"ok","version":"1.2.2"}
     @app.get("/api/auth/status")
     def auth_status(request:Request):
-        return {"authenticated":bool(user(request)),"required":request.state.required,"can_setup":not production and not request.state.required,"user":user(request),"production":production,"auto_backup":auto_backup}
+        return {"authenticated":bool(user(request)),"required":request.state.required,"can_setup":not production and not request.state.account_available and not guest_access,
+                "user":user(request),"production":production,"auto_backup":auto_backup,"guest_access":bool(guest_access),
+                "guest":bool(user(request) and user(request)["role"]=="guest"),"login_available":request.state.account_available}
     @app.post("/api/auth/setup")
     def setup(request:Request,body:dict):
         if production or accounts.enabled() or request.client.host not in {"127.0.0.1","::1","localhost","testclient"}:
@@ -212,23 +242,23 @@ def create_app(data_dir=None, password=None, production=None):
         return response
     @app.post("/api/auth/change-password")
     def change_password(request:Request,body:dict):
-        if not owner(request): raise ValueError("请先设置访问账号")
+        require_account(request)
         accounts.change_password(owner(request),str(body.get("old_password","")),body.get("password"))
         logged(request,"account.password")
         return cookie_response(accounts.get(owner(request)))
     @app.post("/api/auth/mfa/start")
     def start_mfa(request:Request):
-        if not owner(request): raise ValueError("请先设置访问账号")
+        require_account(request)
         return accounts.start_mfa(user(request))
     @app.post("/api/auth/mfa/enable")
     def enable_mfa(request:Request,body:dict):
-        if not owner(request): raise ValueError("请先设置访问账号")
+        require_account(request)
         result=accounts.enable_mfa(user(request),body.get("code"))
         logged(request,"account.mfa.enable")
         return result
     @app.post("/api/auth/mfa/disable")
     def disable_mfa(request:Request,body:dict):
-        if not owner(request): raise ValueError("请先设置访问账号")
+        require_account(request)
         accounts.disable_mfa(user(request),str(body.get("password","")),str(body.get("code","")))
         logged(request,"account.mfa.disable")
         return {"ok":True}
@@ -365,9 +395,18 @@ def create_app(data_dir=None, password=None, production=None):
                 raise HTTPException(422,"存在预审异常，请修正、记录确认理由或导出草稿")
         results=[]
         for template in templates:
-            sheet=render_sheet(store.hydrate(template),store.hydrate(case),draft=draft)
+            hydrated_template=store.hydrate(template)
+            sheet=render_sheet(hydrated_template,store.hydrate(case),draft=draft)
+            original_xlsx=None
+            src_fid=hydrated_template.get("source_xlsx_file_id")
+            if src_fid:
+                try:
+                    if all_access(request) or store.file_owner(src_fid)==owner(request):
+                        original_xlsx=store.blob_bytes("files",src_fid)
+                except Exception:
+                    original_xlsx=None
             filename=f"{template['type']}_{_safe_filename(document_number(case,template['type']) or case['name'])}_{sheet['language']}_{uuid4().hex[:6]}{'_DRAFT' if draft else ''}.xlsx"
-            results.append((template,filename,workbook_bytes(sheet)))
+            results.append((template,filename,export_workbook(sheet,template=hydrated_template,original_xlsx_bytes=original_xlsx)))
         store.record_exports({**case,"export_draft":draft,"confirmation":confirmation},results,case_owner,actor(request),checks)
         logged(request,"export.draft" if draft else "export.issued",case["id"])
         if len(results)==1:
@@ -410,18 +449,33 @@ def create_app(data_dir=None, password=None, production=None):
         with Image.open(io.BytesIO(raw)) as im: media=Image.MIME.get(im.format,"application/octet-stream")
         return Response(raw,media_type=media)
 
-    def worker(job_id,filename,content,purpose,doc_type,account):
+    def worker(job_id,filename,content,purpose,doc_type,account,file_id=None):
         store.update_job(job_id,{"status":"processing"})
         try:
             if purpose=="template":
                 if filename.lower().endswith(".xlsx"):
-                    result=import_excel_template(filename,content,doc_type)
+                    result=import_excel_template(filename,content,doc_type,source_file_id=file_id)
                 else:
                     image=pdf_page_image(content) if filename.lower().endswith(".pdf") else content
                     from .image_template import deskew_template_image,image_template
                     image=deskew_template_image(image)
                     blocks,width,height=ocr_image(image)
                     result=image_template(Path(filename).stem,doc_type,image,blocks,width,height)
+            elif purpose=="document":
+                if filename.lower().endswith(".xlsx"):
+                    extracted=extract_file(filename,content)
+                    inferred_type=extracted.get("inferred_doc_type") or doc_type
+                    tmpl=import_excel_template(filename,content,inferred_type,source_file_id=file_id)
+                    result={**extracted,"template":tmpl}
+                else:
+                    image=pdf_page_image(content) if filename.lower().endswith(".pdf") else content
+                    from .image_template import deskew_template_image,image_template
+                    image=deskew_template_image(image)
+                    blocks,width,height=ocr_image(image)
+                    extracted=extract_from_image_blocks(image,blocks,width,height)
+                    inferred_type=extracted.get("inferred_doc_type") or doc_type
+                    tmpl=image_template(Path(filename).stem,inferred_type,image,blocks,width,height)
+                    result={**extracted,"template":tmpl}
             else:
                 result=extract_file(filename,content)
             store.update_job(job_id,{"status":"completed","result":store.compact(result,account)})
@@ -429,9 +483,9 @@ def create_app(data_dir=None, password=None, production=None):
             LOG.warning("Intake failed: %s",type(error).__name__)
             store.update_job(job_id,{"status":"failed","error":"文件识别失败，请检查格式或更换清晰的文件。"})
     def verify_intake(filename,purpose,doc_type):
-        if purpose not in {"data","template","external"} or doc_type not in DOC_TYPES: raise ValueError("上传用途无效")
+        if purpose not in {"data","template","external","document"} or doc_type not in DOC_TYPES: raise ValueError("上传用途无效")
         suffix=Path(filename).suffix.lower()
-        if suffix not in ALLOWED or purpose=="template" and suffix in {".docx",".txt"}: raise ValueError("文件格式不支持")
+        if suffix not in ALLOWED or purpose in {"template","document"} and suffix in {".docx",".txt"}: raise ValueError("文件格式不支持")
     def submit(request,filename,payload,purpose,doc_type,job_id=None):
         verify_intake(filename,purpose,doc_type);validate_upload(filename,payload)
         if not job_id and store.active_jobs(owner(request))>=10: raise HTTPException(429,"识别任务繁忙，请稍后再试")
@@ -440,7 +494,7 @@ def create_app(data_dir=None, password=None, production=None):
         if job_id: store.update_job(job_id,job)
         else: store.create_job(job,owner(request))
         logged(request,"intake.upload",identity)
-        args=(job["id"],filename,payload,purpose,doc_type,owner(request))
+        args=(job["id"],filename,payload,purpose,doc_type,owner(request),identity)
         if store.remote: worker(*args)
         else: executor.submit(worker,*args)
         return store.get_job(job["id"])[1]

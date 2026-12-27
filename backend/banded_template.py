@@ -7,7 +7,7 @@ from statistics import median
 
 from PIL import Image
 
-from .intake import ITEM_MAP, _group_blocks, normal, template_from_layout
+from .intake import DOC_TITLE_MAP, ITEM_MAP, _group_blocks, extract_spatial_candidates, items_from_layout, match_field_label, match_item_header, normal, template_from_layout
 from .languages import LABELS
 from .templates import cell, row, validate_template
 
@@ -28,9 +28,7 @@ _FIELD_NAMES = {"seller_name": "出口商名称", "seller_display_name":"出口�
 
 
 def _header_key(text):
-    if text.strip() == "#":
-        return "row_number"
-    return _HEADER_ALIASES.get(normal(text)) or ITEM_MAP.get(normal(text))
+    return match_item_header(text, include_extra=True) or _HEADER_ALIASES.get(normal(text))
 
 
 def _x(block):
@@ -196,6 +194,14 @@ def banded_template(name, doc_type, image, blocks):
     if not headers:
         return None
     left,right,band_top,band_bottom,header_fill,colored=_header_band(pixels,headers)
+    # Only use compact banded-card reconstruction for borderless color-band quotes/invoices
+    # that do NOT have a rich multi-field form header (P/L No., POL, POD, Shipping Marks, etc.).
+    if not colored:
+        return None
+    pre_header_labels = {match_field_label(re.split(r"[:：]", b["text"], maxsplit=1)[0], allow_short_party=False) for b in blocks if _y(b) < band_top}
+    rich_form_fields = pre_header_labels - {None, "seller_name", "buyer_name", "date", "quote_no", "invoice_no"}
+    if len(rich_form_fields) >= 2:
+        return None
     # With no colored strip, extend to aligned body columns where the first label can be missing.
     if not colored:
         left=min(left,max(0,round(width*.025)))
@@ -204,9 +210,10 @@ def banded_template(name, doc_type, image, blocks):
     if not table:
         return None
     headers,starts,quantities,pitch=table
-    title=next((b for b in blocks if b["text"].strip().upper() in _TITLES),None)
+    title=next((b for b in blocks if any(k in b["text"].strip().upper() for k in DOC_TITLE_MAP)),None)
     if title:
-        doc_type=_TITLES[title["text"].strip().upper()]
+        upper_t=title["text"].strip().upper()
+        doc_type=next((code for k,code in DOC_TITLE_MAP.items() if k in upper_t),doc_type)
     title_text=next((k for k,v in _TITLES.items() if v==doc_type),name)
     header_color="FFFFFF" if sum(int(header_fill[i:i+2],16) for i in (0,2,4))/3<150 else "203746"
     ink=_color(pixels,title["box"],dark=True) if title else "203746"
@@ -279,7 +286,23 @@ def banded_template(name, doc_type, image, blocks):
     rows.append(R(make(left,half,field="seller_display_name",style={**party_style,"bold":True}),
                   make(half,right,field="buyer_name",style={**party_style,"bold":True}),height=28))
     rows.append(R(make(left,half,field="seller_address",style=party_style),
-                  make(half,right,field="buyer_address",style=party_style),height=31))
+                  make(half,right,field="consignee_address" if doc_type=="PL" else "buyer_address",style=party_style),height=31))
+    # Preserve any extra labeled metadata fields detected above the table (e.g. POL/POD, P.O. No., Shipping Marks)
+    extra_meta_keys=[]
+    skip_meta={"seller_name","seller_display_name","seller_address","buyer_name","buyer_address","consignee","consignee_address",number_field,"date"}
+    for b in source_header_blocks:
+        raw_label=re.split(r"[:：]", b["text"], maxsplit=1)[0]
+        fk=match_field_label(raw_label, allow_short_party=False)
+        if fk and fk not in skip_meta and not fk.startswith("total_") and fk not in extra_meta_keys:
+            extra_meta_keys.append(fk)
+    for i in range(0, len(extra_meta_keys), 2):
+        k1=extra_meta_keys[i]
+        k2=extra_meta_keys[i+1] if i+1<len(extra_meta_keys) else None
+        l1=_FIELD_NAMES.get(k1, k1.replace("_"," ").title())
+        l2=_FIELD_NAMES.get(k2, k2.replace("_"," ").title()) if k2 else ""
+        c1=make(left,half,field=k1,style={**normal_style,"size":11},prefix=l1+": ")
+        c2=make(half,right,field=k2,style={**normal_style,"size":11},prefix=l2+": ") if k2 else make(half,right,"",style=normal_style)
+        rows.append(R(c1,c2,height=26))
     rows.append(span("",{},15))
     header_cells=[];detail_cells=[]
     for i,(key,block) in enumerate(headers):
@@ -300,15 +323,30 @@ def banded_template(name, doc_type, image, blocks):
     rows.append(R(*header_cells,height=max(37,min(55,band_bottom-band_top))))
     rows.append(R(*detail_cells,height=max(52,min(105,round(pitch))),repeat=True))
     rows.append(span("",{"border_top":ink},14))
-    # Keep the monetary total in a live numeric cell. Other footer values remain individually editable.
-    rows.append(R(make(left,footer_port,field="incoterm",style={**normal_style,"bold":True}),
-                  make(footer_port,footer_currency,field="incoterm_place",style=normal_style),
-                  make(footer_currency,footer_qty,field="currency",style=normal_style,prefix="· "),
-                  make(footer_qty,footer_end,field="total.total_quantity",style=normal_style,grouped_quantity=True,quantity_prefix="· ",number_format="#,##0.########"),
-                  make(footer_end,half,field="total.unit",style=normal_style),
-                  make(total_start,total_value,"TOTAL",style={**accent,"size":18,"align":"right"},translations={"en":"TOTAL:"}),
-                  make(total_value,right,field="total.total_amount",style={**accent,"size":20,"align":"right"},
-                       currency_format=True,number_format="#,##0.00"),height=45))
+    # Build footer matching the actual document type (packing totals for PL, monetary total for QT/PI/CI/SC).
+    if doc_type=="PL" and not any(k=="amount" for k,_ in headers):
+        pl_totals={"quantity":"total.total_quantity","packages":"total.total_packages","net_weight":"total.total_net_weight","gross_weight":"total.total_gross_weight","cbm":"total.total_cbm"}
+        tot_cells=[]
+        label_added=False
+        for i,(key,_) in enumerate(headers):
+            a,b=starts[i],starts[i+1]
+            if key in pl_totals:
+                tot_cells.append(make(a,b,field=pl_totals[key],style={**accent,"size":12,"align":"center"}))
+            elif not label_added:
+                label_added=True
+                tot_cells.append(make(a,b,"TOTAL",style={**accent,"size":13,"align":"center"}))
+            else:
+                tot_cells.append(make(a,b,"",style=normal_style))
+        rows.append(R(*tot_cells,height=40))
+    else:
+        rows.append(R(make(left,footer_port,field="incoterm",style={**normal_style,"bold":True}),
+                      make(footer_port,footer_currency,field="incoterm_place",style=normal_style),
+                      make(footer_currency,footer_qty,field="currency",style=normal_style,prefix="· "),
+                      make(footer_qty,footer_end,field="total.total_quantity",style=normal_style,grouped_quantity=True,quantity_prefix="· ",number_format="#,##0.########"),
+                      make(footer_end,half,field="total.unit",style=normal_style),
+                      make(total_start,total_value,"TOTAL",style={**accent,"size":18,"align":"right"},translations={"en":"TOTAL:"}),
+                      make(total_value,right,field="total.total_amount",style={**accent,"size":20,"align":"right"},
+                           currency_format=True,number_format="#,##0.00"),height=45))
     sample_fields={}
     if title:
         doc_line=next((b for b in source_header_blocks if re.search(r"\d{4}[-/]\d{2}[-/]\d{2}",b["text"])),None)
@@ -335,7 +373,11 @@ def banded_template(name, doc_type, image, blocks):
     if term:
         sample_fields["incoterm"]=term.group(1).upper()
         sample_fields["incoterm_place"]=term.group(2).split(" USD")[0].strip(" -")
-    sample_items=_sample_items(image,blocks,headers,starts,quantities,pitch)
+    spatial_cands, spatial_meta = extract_spatial_candidates(blocks, width, height, doc_type=doc_type)
+    for c in spatial_cands:
+        if not c["field"].startswith("total_"):
+            sample_fields.setdefault(c["field"], c["value"])
+    sample_items=_sample_items(image,blocks,headers,starts,quantities,pitch) or items_from_layout(blocks, image=image, default_unit=spatial_meta.get("default_unit"))
     # Preserve the original numeric spelling. Prices with clear decimal separators
     # provide evidence of the source convention, including grouped quantities.
     styles=set()
